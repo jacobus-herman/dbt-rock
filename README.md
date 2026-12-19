@@ -61,6 +61,34 @@ Accepted risk: the image sets
 `DBT_ALLOW_EXPERIMENTAL_ADAPTERS=true` because the postgresql adapter is
 experimental in dbt OSS v2.
 
+## Project rocks
+
+The same `rockcraft.yaml` also builds derived project rocks (the "rockcraft
+re-build" path in `DIRECTION.md`): the optional `dbt-project` part copies the
+repo's `project/` directory into the rock at `/opt/dbt/project`.
+
+    # drop your dbt project (dbt_project.yml, models/, seeds/, ...) into project/
+    rockcraft clean dbt-project # parts are cached; clean after editing project/
+    rockcraft pack
+
+- With `project/` absent or holding only its `.gitkeep` placeholder, the part
+  stages nothing and the rock is identical to the generic base rock.
+- The image sets `DBT_PROJECT_DIR=/opt/dbt/project`, so `dbt build` & co. find
+  the baked-in project without flags; `--project-dir` overrides it (e.g. when
+  mounting a project at runtime into the generic rock).
+- Project files are owned by the run user (`_daemon_`, uid 584792), like the
+  driver cache.
+- `project/` contents are gitignored — dbt projects often contain
+  `profiles.yml` with credentials; `git add -f` only if you intentionally
+  want to commit one.
+- Runtime `dbt deps` cannot work in the chiselled rock (no git); vendor
+  packages at build time instead (see `DIRECTION.md`).
+- Smoke test a project rock by pointing `SMOKE_PROJECT_SRC` at the copied
+  directory (also done automatically by `scripts/local-build-test.sh` and CI
+  when `project/` is populated):
+
+      SMOKE_PROJECT_SRC=project scripts/smoke-test.sh out/dbt_<version>_<arch>.rock <version> <drivers...>
+
 ## Licenses
 
 - dbt OSS v2 is Apache-2.0, matching `license:` in rockcraft.yaml (also stamped

@@ -13,6 +13,12 @@ variant="${1:-duckdb}"
 arch="${2:-amd64}"
 cd "$(dirname "$0")/.."
 
+# If the repo's project/ dir holds a real dbt project, the pack below bakes it
+# into the rock — tell the smoke test to verify /opt/dbt/project matches.
+if [ -d project ] && [ -n "$(find project -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
+  export SMOKE_PROJECT_SRC=project
+fi
+
 v=$(sed -n 's/^version:[[:space:]]*"\([^"]*\)".*/\1/p' rockcraft.yaml | head -n 1)
 echo "pinned dbt version: $v; testing variant=$variant arch=$arch"
 
