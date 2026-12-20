@@ -79,8 +79,9 @@ parts:
         mkdir -p "$CRAFT_PART_INSTALL/opt/dbt/project"
         cp -r "$src"/. "$CRAFT_PART_INSTALL/opt/dbt/project/"
         find "$CRAFT_PART_INSTALL/opt/dbt/project" -name .gitkeep -delete
-        # Owned by the run user (_daemon_ = uid/gid 584792 in every rock), the
-        # same mapping scripts/build.sh relies on for the driver cache.
+        # Owned by the run user (_daemon_ = uid/gid 584792 in every rock, the
+        # fixed mapping rockcraft applies to run-user; see rockcraft/usernames.py).
+        # Must match ROCKCRAFT_DAEMON_UID in scripts/build.sh.
         chown -R 584792:584792 "$CRAFT_PART_INSTALL/opt/dbt/project"
         chmod -R u+rwX,go+rX "$CRAFT_PART_INSTALL/opt/dbt/project"
       fi

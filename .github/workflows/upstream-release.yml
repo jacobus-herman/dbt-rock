@@ -14,7 +14,7 @@ name: upstream-release
 
 on:
   schedule:
-    - cron: "0 6 * * *" # daily check for a new dbt OSS release
+    - cron: "42 6 * * *" # daily check for a new dbt OSS release
   workflow_dispatch:
 
 concurrency:
@@ -38,7 +38,8 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
     container:
       image: ghcr.io/${{ github.repository_owner }}/dbt-rock-builder:v1
       credentials:
@@ -50,7 +51,7 @@ jobs:
       sha_amd64: ${{ steps.up.outputs.sha_amd64 }}
       sha_arm64: ${{ steps.up.outputs.sha_arm64 }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - id: up
         run: bash scripts/check-upstream.sh
       - run: echo "upgrade=${{ steps.up.outputs.upgrade }} target=${{ steps.up.outputs.dbt_version }}"
@@ -58,7 +59,8 @@ jobs:
   pr:
     needs: check
     if: needs.check.outputs.upgrade == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
     container:
       image: ghcr.io/${{ github.repository_owner }}/dbt-rock-builder:v1
       credentials:
@@ -70,12 +72,13 @@ jobs:
       SHA_ARM64: ${{ needs.check.outputs.sha_arm64 }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ env.BASE }}
       - name: Set version in rockcraft.yaml
-        run: >-
-          sed -i -E "s/^(version:[[:space:]]*\")[^\"]*(\")/\1${DBT_VERSION}\2/" rockcraft.yaml
+        run: |
+          # Use yq for YAML-aware editing instead of fragile sed
+          yq -i ".version = \"${DBT_VERSION}\"" rockcraft.yaml
       - id: pr
         run: |
           branch="release/dbt-${DBT_VERSION}"
@@ -84,6 +87,21 @@ jobs:
           git checkout -b "$branch"
           git add rockcraft.yaml
           git commit -m "Bump dbt to ${DBT_VERSION}"
+          # Check if remote branch exists and has diverged from our commit.
+          # If a human has pushed to this branch, don't clobber their work.
+          if git ls-remote --exit-code origin "refs/heads/${branch}" >/dev/null 2>&1; then
+            remote_sha=$(git ls-remote origin "refs/heads/${branch}" | awk '{print $1}')
+            local_sha=$(git rev-parse HEAD)
+            # Fetch the remote branch to compare
+            git fetch origin "$branch" 2>/dev/null || true
+            if [ "$remote_sha" != "$local_sha" ]; then
+              # Check if the remote branch has commits we don't have (human work)
+              if [ -n "$(git log --oneline HEAD..origin/${branch} 2>/dev/null)" ]; then
+                echo "::error::Branch ${branch} exists on remote with diverged commits (possible human work). Aborting to avoid clobbering." >&2
+                exit 1
+              fi
+            fi
+          fi
           # force-with-lease: on re-runs the remote branch exists with an
           # identical-content commit (different sha), so a plain push is rejected
           git push -u origin "$branch" --force-with-lease

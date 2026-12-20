@@ -98,10 +98,13 @@ mkdir -p "$(dirname "$prov")"
   fi
 } > "$prov"
 # Writable only by the run user. rockcraft maps run-user _daemon_ to a fixed
-# uid/gid 584792 in every rock (rockcraft/usernames.py), so chown by number;
-# by name it would resolve to uid 1 in the build base and not match at runtime.
-# scripts/smoke-test.sh asserts this owner matches the image's configured user.
+# uid/gid in every rock (rockcraft/usernames.py). This must match the mapping
+# rockcraft applies; scripts/smoke-test.sh asserts the owner matches the
+# image's configured user, so a rockcraft change to the mapping fails there.
+# NB: chown by number, not name — _daemon_ resolves to uid 1 in the build base.
+ROCKCRAFT_DAEMON_UID=584792
+ROCKCRAFT_DAEMON_GID=584792
 if [ -d "$cache_dir" ]; then
-  chown -R 584792:584792 "$cache_dir"
+  chown -R "${ROCKCRAFT_DAEMON_UID}:${ROCKCRAFT_DAEMON_GID}" "$cache_dir"
   chmod -R u+rwX,go+rX "$cache_dir"
 fi
