@@ -6,3 +6,8 @@ prime/
 stage/
 bundles/
 images/
+# dbt project files dropped into project/ for project-rock builds stay local:
+# they often contain profiles.yml with warehouse credentials. Force-add
+# (git add -f project/...) only when intentionally committing a project.
+/project/*
+!/project/.gitkeep

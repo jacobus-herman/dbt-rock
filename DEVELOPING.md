@@ -50,9 +50,11 @@ mode — needs root, so either run inside the builder image as above or with
 
 The script resolves the pinned `version:` from `rockcraft.yaml`, fetches the
 SHA256s via `check-upstream.sh --shas`, packs with rockcraft and runs
-`scripts/smoke-test.sh` (dbt --version, cached ADBC drivers, cache ownership).
-The smoke test needs the docker daemon — when running inside the builder
-image, mount the host socket as shown above.
+`scripts/smoke-test.sh` (dbt `--version`, cached ADBC drivers, cache ownership,
+`DBT_PROJECT_DIR` image env). When the repo's `project/` dir holds a real dbt
+project, the pack bakes it into the rock and the smoke test also verifies
+`/opt/dbt/project` matches it. The smoke test needs the docker daemon — when
+running inside the builder image, mount the host socket as shown above.
 
 ## What cannot be tested locally
 

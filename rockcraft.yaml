@@ -1,7 +1,7 @@
 name: dbt
 base: bare
 build-base: ubuntu@26.04
-version: "v2.0.11" # track the latest dbt OSS v2 tag on github.com/dbt-labs/dbt
+version: "v2.0.15" # track the latest dbt OSS v2 tag on github.com/dbt-labs/dbt
 summary: dbt v2 OSS as a chiselled Ubuntu rock
 description: |
   Minimal, chiselled OCI image containing the dbt OSS v2 Rust binary from the
@@ -20,6 +20,10 @@ environment:
   # postgres is an experimental adapter in dbt OSS v2; without this the
   # cached postgresql driver is rejected before it is ever loaded
   DBT_ALLOW_EXPERIMENTAL_ADAPTERS: "true"
+  # Default --project-dir for dbt commands: the project baked into project
+  # rocks by the dbt-project part below. The --project-dir flag overrides it
+  # (e.g. when mounting a project at runtime into the generic rock).
+  DBT_PROJECT_DIR: /opt/dbt/project
 
 parts:
   dbt:
@@ -54,3 +58,29 @@ parts:
       bash "$CRAFT_PART_BUILD/build.sh"
     # license texts under /usr/share/doc/*/copyright are
     # kept on purpose for license compliance/auditability (a few KB).
+  # Optional project layer, so this same rockcraft.yaml builds both the generic
+  # base rock and derived project rocks (the "rockcraft re-build" path in
+  # DIRECTION.md): drop a dbt project into the repo's project/ directory and
+  # pack again — its files land at /opt/dbt/project (matching DBT_PROJECT_DIR).
+  # With no project files the part stages nothing and the rock is unchanged.
+  #
+  # Deliberately no `source:`: a missing source directory fails the build, and
+  # craft-parts cannot fingerprint an untracked source, so after changing files
+  # under project/ run `rockcraft clean dbt-project` (or a full `rockcraft
+  # clean`) before packing again.
+  dbt-project:
+    plugin: nil
+    override-build: |
+      set -eu
+      src="$CRAFT_PROJECT_DIR/project"
+      # Skip when project/ is absent or holds only .gitkeep placeholders,
+      # so the generic rock stays identical to a build without this part.
+      if [ -d "$src" ] && [ -n "$(find "$src" -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
+        mkdir -p "$CRAFT_PART_INSTALL/opt/dbt/project"
+        cp -r "$src"/. "$CRAFT_PART_INSTALL/opt/dbt/project/"
+        find "$CRAFT_PART_INSTALL/opt/dbt/project" -name .gitkeep -delete
+        # Owned by the run user (_daemon_ = uid/gid 584792 in every rock), the
+        # same mapping scripts/build.sh relies on for the driver cache.
+        chown -R 584792:584792 "$CRAFT_PART_INSTALL/opt/dbt/project"
+        chmod -R u+rwX,go+rX "$CRAFT_PART_INSTALL/opt/dbt/project"
+      fi
