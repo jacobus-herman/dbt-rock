@@ -108,3 +108,17 @@ if [ -d "$cache_dir" ]; then
   chown -R "${ROCKCRAFT_DAEMON_UID}:${ROCKCRAFT_DAEMON_GID}" "$cache_dir"
   chmod -R u+rwX,go+rX "$cache_dir"
 fi
+
+# Writable runtime directories for dbt artifacts. In a base:bare chiselled
+# rock, the root filesystem is owned by root and the run user (_daemon_) cannot
+# create directories at arbitrary paths. dbt needs writable locations for
+# logs/, target/, and temporary files at runtime.
+# /tmp gets standard 1777 (world-writable, sticky bit) like a normal system.
+# dbt-specific dirs are chowned to the run user so dbt can write there.
+mkdir -p "$CRAFT_PART_INSTALL/tmp"
+chmod 1777 "$CRAFT_PART_INSTALL/tmp"
+for dir in /var/log/dbt /var/target; do
+  mkdir -p "$CRAFT_PART_INSTALL$dir"
+  chown "${ROCKCRAFT_DAEMON_UID}:${ROCKCRAFT_DAEMON_GID}" "$CRAFT_PART_INSTALL$dir"
+  chmod 0755 "$CRAFT_PART_INSTALL$dir"
+done

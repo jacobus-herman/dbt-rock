@@ -7,9 +7,9 @@
 #   e.g. scripts/smoke-test.sh out/dbt_v2.0.11_amd64.rock v2.0.11 postgresql duckdb
 #
 # System test: for each driver passed as argument, if tests/fixtures/<driver>/
-# exists, it is mounted into the container at runtime and dbt debug + dbt build
-# are run against it. This verifies the rock can execute a real dbt project
-# end-to-end without baking the project into the image.
+# exists, it is copied into the container's writable filesystem and dbt debug +
+# dbt build are run against it. This verifies the rock can execute a real dbt
+# project end-to-end without baking the project into the image.
 set -euo pipefail
 rock="$1"; want="$2"; shift 2
 img="dbt-smoke:ci"
@@ -41,10 +41,32 @@ user=$(docker inspect --format '{{.Config.User}}' "$img")
 listing=$(docker export "$ctr" | tar -tv --wildcards 'var/cache/dbt')
 owner=$(head -n 1 <<<"$listing" | awk '{print $2}' | cut -d/ -f1)
 [ "$owner" = "$user" ] || { echo "cache dir owner $owner != image user $user" >&2; exit 1; }
+
+# Verify writable runtime directories exist with correct ownership/permissions.
+# In a base:bare chiselled rock the run user cannot create directories at
+# arbitrary paths, so /tmp, /var/log/dbt, and /var/target must be pre-created
+# at build time (see scripts/build.sh). Without these, dbt fails at runtime
+# when it tries to write logs/, target/, or temporary files.
+for dir in tmp var/log/dbt var/target; do
+  if ! docker export "$ctr" | tar -t | grep -q "^${dir}/\?$"; then
+    echo "missing writable directory: /$dir" >&2; exit 1
+  fi
+done
+# /tmp must be world-writable with sticky bit (1777)
+tmp_perms=$(docker export "$ctr" | tar -tv --wildcards 'tmp' | head -n1 | awk '{print $1}')
+[ "$tmp_perms" = "drwxrwxrwt" ] || { echo "/tmp has wrong permissions: $tmp_perms (expected drwxrwxrwt)" >&2; exit 1; }
+# dbt-specific dirs must be owned by the run user
+for dir in var/log/dbt var/target; do
+  dir_owner=$(docker export "$ctr" | tar -tv --wildcards "$dir" | head -n1 | awk '{print $2}' | cut -d/ -f1)
+  [ "$dir_owner" = "$user" ] || { echo "/$dir owner $dir_owner != image user $user" >&2; exit 1; }
+done
 # System test: for each driver passed as argument, if tests/fixtures/<driver>/
-# exists, mount it into the container and run dbt debug + dbt build against it.
-# This verifies the rock can execute a real dbt project end-to-end (parse,
-# connect, build models, run tests) without baking the project into the image.
+# exists, copy it into the container's writable filesystem and run dbt debug +
+# dbt build against it. This verifies the rock can execute a real dbt project
+# end-to-end (parse, connect, build models, run tests) without baking the
+# project into the image. The fixture is mounted read-only as a source and
+# copied to a writable location, because dbt creates logs/ and target/
+# directories inside the project.
 # To add a test for a new driver, create tests/fixtures/<driver>/ with a
 # dbt_project.yml, profiles.yml, and models/ — it will be picked up
 # automatically when the corresponding variant image is smoke-tested.
@@ -56,19 +78,21 @@ for driver in "$@"; do
     continue
   fi
   echo "running dbt system test for driver: $driver"
+  # Mount fixture read-only as source, copy to writable /tmp/test-project,
+  # then run dbt. Single container invocation so the copy persists.
   docker run --rm \
-    -v "$test_project:/tmp/test-project:ro" \
+    -v "$test_project:/tmp/fixture:ro" \
     -e DBT_PROJECT_DIR=/tmp/test-project \
     -e DBT_PROFILES_DIR=/tmp/test-project \
-    --entrypoint /usr/bin/dbt \
-    "$img" debug --project-dir /tmp/test-project \
+    --entrypoint /bin/sh \
+    "$img" -c "cp -r /tmp/fixture /tmp/test-project && /usr/bin/dbt debug --project-dir /tmp/test-project" \
     || { echo "dbt debug failed for $driver" >&2; exit 1; }
   docker run --rm \
-    -v "$test_project:/tmp/test-project:ro" \
+    -v "$test_project:/tmp/fixture:ro" \
     -e DBT_PROJECT_DIR=/tmp/test-project \
     -e DBT_PROFILES_DIR=/tmp/test-project \
-    --entrypoint /usr/bin/dbt \
-    "$img" build --project-dir /tmp/test-project \
+    --entrypoint /bin/sh \
+    "$img" -c "cp -r /tmp/fixture /tmp/test-project && /usr/bin/dbt build --project-dir /tmp/test-project" \
     || { echo "dbt build failed for $driver" >&2; exit 1; }
   echo "dbt system test OK: $driver"
 done
