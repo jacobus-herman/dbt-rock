@@ -51,7 +51,7 @@ jobs:
       sha_amd64: ${{ steps.up.outputs.sha_amd64 }}
       sha_arm64: ${{ steps.up.outputs.sha_arm64 }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: up
         run: bash scripts/check-upstream.sh
       - run: echo "upgrade=${{ steps.up.outputs.upgrade }} target=${{ steps.up.outputs.dbt_version }}"
@@ -72,7 +72,7 @@ jobs:
       SHA_ARM64: ${{ needs.check.outputs.sha_arm64 }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.BASE }}
       - name: Set version in rockcraft.yaml
