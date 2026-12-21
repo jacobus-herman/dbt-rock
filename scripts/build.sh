@@ -125,3 +125,13 @@ for dir in /var/log/dbt /var/target; do
   chown "${ROCKCRAFT_DAEMON_UID}:${ROCKCRAFT_DAEMON_GID}" "$CRAFT_PART_INSTALL$dir"
   chmod 0755 "$CRAFT_PART_INSTALL$dir"
 done
+
+# Writable home directory for the run user. Anonymous usage analytics is
+# disabled via DBT_SEND_ANONYMOUS_USAGE_STATS=false in rockcraft.yaml, so dbt
+# won't write .user.yml. HOME is set to /home/dbt in rockcraft.yaml — the
+# directory is owned by _daemon_ so dbt can create subdirectories (e.g. .dbt/)
+# itself if needed.
+mkdir -p "$CRAFT_PART_INSTALL/home/dbt"
+touch "$CRAFT_PART_INSTALL/home/dbt/.gitkeep"
+chown "${ROCKCRAFT_DAEMON_UID}:${ROCKCRAFT_DAEMON_GID}" "$CRAFT_PART_INSTALL/home/dbt"
+chmod 0755 "$CRAFT_PART_INSTALL/home/dbt"

@@ -44,13 +44,16 @@ owner=$(head -n 1 <<<"$listing" | awk '{print $2}' | cut -d/ -f1)
 
 # Verify writable runtime directories exist with correct ownership/permissions.
 # In a base:bare chiselled rock the run user cannot create directories at
-# arbitrary paths, so /tmp, /var/log/dbt, and /var/target must be pre-created
-# at build time (see scripts/build.sh). Without these, dbt fails at runtime
-# when it tries to write logs/, target/, or temporary files.
+# arbitrary paths, so /tmp, /var/log/dbt, /var/target, and /home/dbt must be
+# pre-created at build time (see scripts/build.sh). Without these, dbt fails
+# at runtime when it tries to write logs/, target/, or temporary files.
+# Anonymous usage analytics is disabled (DBT_SEND_ANONYMOUS_USAGE_STATS=false)
+# so ~/.dbt/.user.yml is not written. /home/dbt is owned by _daemon_ so dbt
+# can create subdirectories itself if needed.
 # NB: capture full tar output into a variable before using head — piping
 # docker export | tar | head causes SIGPIPE (exit 141) under pipefail when
 # head exits early on large images. Same pattern as the cache dir check above.
-for dir in tmp var/log/dbt var/target; do
+for dir in tmp var/log/dbt var/target home/dbt; do
   dir_listing=$(docker export "$ctr" | tar -tv --wildcards "$dir" 2>/dev/null)
   if [ -z "$dir_listing" ]; then
     echo "missing writable directory: /$dir" >&2; exit 1
@@ -60,8 +63,8 @@ done
 tmp_listing=$(docker export "$ctr" | tar -tv --wildcards 'tmp')
 tmp_perms=$(head -n1 <<<"$tmp_listing" | awk '{print $1}')
 [ "$tmp_perms" = "drwxrwxrwt" ] || { echo "/tmp has wrong permissions: $tmp_perms (expected drwxrwxrwt)" >&2; exit 1; }
-# dbt-specific dirs must be owned by the run user
-for dir in var/log/dbt var/target; do
+# dbt-specific dirs and home must be owned by the run user
+for dir in var/log/dbt var/target home/dbt; do
   dir_listing=$(docker export "$ctr" | tar -tv --wildcards "$dir")
   dir_owner=$(head -n1 <<<"$dir_listing" | awk '{print $2}' | cut -d/ -f1)
   [ "$dir_owner" = "$user" ] || { echo "/$dir owner $dir_owner != image user $user" >&2; exit 1; }

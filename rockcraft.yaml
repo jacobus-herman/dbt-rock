@@ -32,6 +32,12 @@ environment:
   # either way.
   DBT_LOG_PATH: /var/log/dbt
   DBT_TARGET_PATH: /var/target
+  # Disable anonymous usage analytics. Without this, dbt writes .user.yml to
+  # ~/.dbt/ at runtime. Disabled for CI/CD and air-gapped environments.
+  DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+  # Writable home directory for the run user. Kept minimal — dbt can create
+  # subdirectories (e.g. .dbt/) itself since /home/dbt is owned by _daemon_.
+  HOME: /home/dbt
 
 parts:
   dbt:
