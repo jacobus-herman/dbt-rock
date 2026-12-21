@@ -5,9 +5,11 @@
 # Needs docker + skopeo.
 # Usage: scripts/smoke-test.sh path/to/dbt_<version>_<arch>.rock <version-tag> [driver...]
 #   e.g. scripts/smoke-test.sh out/dbt_v2.0.11_amd64.rock v2.0.11 postgresql duckdb
-# For project rocks, set SMOKE_PROJECT_SRC to the directory that was baked
-# into the rock (the repo's project/): the rock's /opt/dbt/project must match
-# it (placeholder .gitkeep files excluded) and be owned by the run user.
+#
+# System test: if tests/fixtures/dbt-project/ exists, it is mounted into the
+# container at runtime and dbt debug + dbt build are run against it. This
+# verifies the rock can execute a real dbt project end-to-end without baking
+# the project into the image.
 set -euo pipefail
 rock="$1"; want="$2"; shift 2
 img="dbt-smoke:ci"
@@ -39,15 +41,30 @@ user=$(docker inspect --format '{{.Config.User}}' "$img")
 listing=$(docker export "$ctr" | tar -tv --wildcards 'var/cache/dbt')
 owner=$(head -n 1 <<<"$listing" | awk '{print $2}' | cut -d/ -f1)
 [ "$owner" = "$user" ] || { echo "cache dir owner $owner != image user $user" >&2; exit 1; }
-# Optional project-rock check (SMOKE_PROJECT_SRC set): the baked-in project
-# must match the source directory and be owned by the run user, like the cache.
-if [ -n "${SMOKE_PROJECT_SRC:-}" ]; then
-  tmp=$(mktemp -d)
-  docker cp "$ctr:/opt/dbt/project" - | tar -x -C "$tmp"
-  diff -r --exclude=.gitkeep "$SMOKE_PROJECT_SRC" "$tmp/project" \
-    || { echo "rock /opt/dbt/project differs from $SMOKE_PROJECT_SRC" >&2; exit 1; }
-  plisting=$(docker export "$ctr" | tar -tv --wildcards 'opt/dbt/project')
-  powner=$(head -n 1 <<<"$plisting" | awk '{print $2}' | cut -d/ -f1)
-  [ "$powner" = "$user" ] || { echo "project dir owner $powner != image user $user" >&2; exit 1; }
+# System test: mount the test fixture project into the container and run dbt
+# against it. This verifies the rock can execute a real dbt project end-to-end
+# (parse, connect, build models, run tests) without baking the project in.
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+test_project="$script_dir/../tests/fixtures/dbt-project"
+if [ -d "$test_project" ] && [ -n "$(find "$test_project" -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
+  echo "running dbt system test against mounted project..."
+  # Mount the test project read-only; dbt writes targets to /tmp inside the
+  # container. Override DBT_PROJECT_DIR since the image defaults to
+  # /opt/dbt/project which is empty in generic rocks.
+  docker run --rm \
+    -v "$test_project:/tmp/test-project:ro" \
+    -e DBT_PROJECT_DIR=/tmp/test-project \
+    -e DBT_PROFILES_DIR=/tmp/test-project \
+    --entrypoint /usr/bin/dbt \
+    "$img" debug --project-dir /tmp/test-project \
+    || { echo "dbt debug failed" >&2; exit 1; }
+  docker run --rm \
+    -v "$test_project:/tmp/test-project:ro" \
+    -e DBT_PROJECT_DIR=/tmp/test-project \
+    -e DBT_PROFILES_DIR=/tmp/test-project \
+    --entrypoint /usr/bin/dbt \
+    "$img" build --project-dir /tmp/test-project \
+    || { echo "dbt build failed" >&2; exit 1; }
+  echo "dbt system test OK"
 fi
 echo "smoke OK: $want"

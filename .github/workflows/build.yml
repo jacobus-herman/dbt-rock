@@ -197,10 +197,6 @@ jobs:
       - name: smoke test
         run: |
           read -ra drivers <<<"$DBT_ADBC_DRIVERS"
-          # verify a baked-in project when the checkout has one (fork project rocks)
-          if [ -d project ] && [ -n "$(find project -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
-            export SMOKE_PROJECT_SRC=project
-          fi
           bash scripts/smoke-test.sh "out/dbt_${DBT_VERSION}_${{ matrix.variant }}_${{ matrix.arch }}.rock" "$DBT_VERSION" "${drivers[@]}"
       # no per-job PR comment here — the summarize job posts a single summary
       # Fork PRs get a read-only token: build + smoke test only, no image push.
