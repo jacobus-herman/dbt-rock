@@ -108,3 +108,30 @@ if [ -d "$cache_dir" ]; then
   chown -R "${ROCKCRAFT_DAEMON_UID}:${ROCKCRAFT_DAEMON_GID}" "$cache_dir"
   chmod -R u+rwX,go+rX "$cache_dir"
 fi
+
+# Writable runtime directories for dbt artifacts. In a base:bare chiselled
+# rock, the root filesystem is owned by root and the run user (_daemon_) cannot
+# create directories at arbitrary paths. dbt needs writable locations for
+# logs/, target/, and temporary files at runtime.
+# /tmp gets standard 1777 (world-writable, sticky bit) like a normal system.
+# dbt-specific dirs are chowned to the run user so dbt can write there.
+# Placeholder files ensure rockcraft stages these otherwise-empty directories.
+mkdir -p "$CRAFT_PART_INSTALL/tmp"
+chmod 1777 "$CRAFT_PART_INSTALL/tmp"
+touch "$CRAFT_PART_INSTALL/tmp/.gitkeep"
+for dir in /var/log/dbt /var/target; do
+  mkdir -p "$CRAFT_PART_INSTALL$dir"
+  touch "$CRAFT_PART_INSTALL$dir/.gitkeep"
+  chown "${ROCKCRAFT_DAEMON_UID}:${ROCKCRAFT_DAEMON_GID}" "$CRAFT_PART_INSTALL$dir"
+  chmod 0755 "$CRAFT_PART_INSTALL$dir"
+done
+
+# Writable home directory for the run user. Anonymous usage analytics is
+# disabled via DBT_SEND_ANONYMOUS_USAGE_STATS=false in rockcraft.yaml, so dbt
+# won't write .user.yml. HOME is set to /home/dbt in rockcraft.yaml — the
+# directory is owned by _daemon_ so dbt can create subdirectories (e.g. .dbt/)
+# itself if needed.
+mkdir -p "$CRAFT_PART_INSTALL/home/dbt"
+touch "$CRAFT_PART_INSTALL/home/dbt/.gitkeep"
+chown "${ROCKCRAFT_DAEMON_UID}:${ROCKCRAFT_DAEMON_GID}" "$CRAFT_PART_INSTALL/home/dbt"
+chmod 0755 "$CRAFT_PART_INSTALL/home/dbt"

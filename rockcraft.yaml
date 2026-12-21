@@ -24,6 +24,20 @@ environment:
   # rocks by the dbt-project part below. The --project-dir flag overrides it
   # (e.g. when mounting a project at runtime into the generic rock).
   DBT_PROJECT_DIR: /opt/dbt/project
+  # Writable directories for dbt runtime artifacts. In a base:bare chiselled
+  # rock the run user cannot create directories at arbitrary paths, so these
+  # are pre-created and chowned to _daemon_ at build time (see build.sh).
+  # DBT_LOG_PATH and DBT_TARGET_PATH are dbt-core conventions; dbt OSS v2
+  # may use --log-path/--target-path flags instead — the directories exist
+  # either way.
+  DBT_LOG_PATH: /var/log/dbt
+  DBT_TARGET_PATH: /var/target
+  # Disable anonymous usage analytics. Without this, dbt writes .user.yml to
+  # ~/.dbt/ at runtime. Disabled for CI/CD and air-gapped environments.
+  DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+  # Writable home directory for the run user. Kept minimal — dbt can create
+  # subdirectories (e.g. .dbt/) itself since /home/dbt is owned by _daemon_.
+  HOME: /home/dbt
 
 parts:
   dbt:

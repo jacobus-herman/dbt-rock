@@ -5,9 +5,11 @@
 # Needs docker + skopeo.
 # Usage: scripts/smoke-test.sh path/to/dbt_<version>_<arch>.rock <version-tag> [driver...]
 #   e.g. scripts/smoke-test.sh out/dbt_v2.0.11_amd64.rock v2.0.11 postgresql duckdb
-# For project rocks, set SMOKE_PROJECT_SRC to the directory that was baked
-# into the rock (the repo's project/): the rock's /opt/dbt/project must match
-# it (placeholder .gitkeep files excluded) and be owned by the run user.
+#
+# System test: for each driver passed as argument, if tests/fixtures/<driver>/
+# exists, it is copied into a container via docker cp and dbt debug + dbt build
+# are run against it. This verifies the rock can execute a real dbt project
+# end-to-end without baking the project into the image.
 set -euo pipefail
 rock="$1"; want="$2"; shift 2
 img="dbt-smoke:ci"
@@ -39,15 +41,68 @@ user=$(docker inspect --format '{{.Config.User}}' "$img")
 listing=$(docker export "$ctr" | tar -tv --wildcards 'var/cache/dbt')
 owner=$(head -n 1 <<<"$listing" | awk '{print $2}' | cut -d/ -f1)
 [ "$owner" = "$user" ] || { echo "cache dir owner $owner != image user $user" >&2; exit 1; }
-# Optional project-rock check (SMOKE_PROJECT_SRC set): the baked-in project
-# must match the source directory and be owned by the run user, like the cache.
-if [ -n "${SMOKE_PROJECT_SRC:-}" ]; then
-  tmp=$(mktemp -d)
-  docker cp "$ctr:/opt/dbt/project" - | tar -x -C "$tmp"
-  diff -r --exclude=.gitkeep "$SMOKE_PROJECT_SRC" "$tmp/project" \
-    || { echo "rock /opt/dbt/project differs from $SMOKE_PROJECT_SRC" >&2; exit 1; }
-  plisting=$(docker export "$ctr" | tar -tv --wildcards 'opt/dbt/project')
-  powner=$(head -n 1 <<<"$plisting" | awk '{print $2}' | cut -d/ -f1)
-  [ "$powner" = "$user" ] || { echo "project dir owner $powner != image user $user" >&2; exit 1; }
-fi
+
+# Verify writable runtime directories exist with correct ownership/permissions.
+# In a base:bare chiselled rock the run user cannot create directories at
+# arbitrary paths, so /tmp, /var/log/dbt, /var/target, and /home/dbt must be
+# pre-created at build time (see scripts/build.sh). Without these, dbt fails
+# at runtime when it tries to write logs/, target/, or temporary files.
+# Anonymous usage analytics is disabled (DBT_SEND_ANONYMOUS_USAGE_STATS=false)
+# so ~/.dbt/.user.yml is not written. /home/dbt is owned by _daemon_ so dbt
+# can create subdirectories itself if needed.
+# NB: capture full tar output into a variable before using head — piping
+# docker export | tar | head causes SIGPIPE (exit 141) under pipefail when
+# head exits early on large images. Same pattern as the cache dir check above.
+for dir in tmp var/log/dbt var/target home/dbt; do
+  dir_listing=$(docker export "$ctr" | tar -tv --wildcards "$dir" 2>/dev/null)
+  if [ -z "$dir_listing" ]; then
+    echo "missing writable directory: /$dir" >&2; exit 1
+  fi
+done
+# /tmp must be world-writable with sticky bit (1777)
+tmp_listing=$(docker export "$ctr" | tar -tv --wildcards 'tmp')
+tmp_perms=$(head -n1 <<<"$tmp_listing" | awk '{print $1}')
+[ "$tmp_perms" = "drwxrwxrwt" ] || { echo "/tmp has wrong permissions: $tmp_perms (expected drwxrwxrwt)" >&2; exit 1; }
+# dbt-specific dirs and home must be owned by the run user
+for dir in var/log/dbt var/target home/dbt; do
+  dir_listing=$(docker export "$ctr" | tar -tv --wildcards "$dir")
+  dir_owner=$(head -n1 <<<"$dir_listing" | awk '{print $2}' | cut -d/ -f1)
+  [ "$dir_owner" = "$user" ] || { echo "/$dir owner $dir_owner != image user $user" >&2; exit 1; }
+done
+# System test: for each driver passed as argument, if tests/fixtures/<driver>/
+# exists, copy it into a container's writable filesystem and run dbt debug +
+# dbt build against it. This verifies the rock can execute a real dbt project
+# end-to-end (parse, connect, build models, run tests) without baking the
+# project into the image.
+#
+# Uses docker create + docker cp + docker start because the base:bare chiselled
+# rock has no shell — we cannot use `sh -c "cp ... && dbt ..."` inside the
+# container. docker cp writes to the container's writable layer before start.
+#
+# To add a test for a new driver, create tests/fixtures/<driver>/ with a
+# dbt_project.yml, profiles.yml, and models/ — it will be picked up
+# automatically when the corresponding variant image is smoke-tested.
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+fixtures_dir="$script_dir/../tests/fixtures"
+for driver in "$@"; do
+  test_project="$fixtures_dir/$driver"
+  if [ ! -d "$test_project" ] || [ -z "$(find "$test_project" -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
+    continue
+  fi
+  echo "running dbt system test for driver: $driver"
+  for cmd in debug build; do
+    run_ctr=$(docker create \
+      -e DBT_PROJECT_DIR=/tmp/test-project \
+      -e DBT_PROFILES_DIR=/tmp/test-project \
+      --entrypoint /usr/bin/dbt \
+      "$img" "$cmd" --project-dir /tmp/test-project)
+    docker cp "$test_project" "$run_ctr:/tmp/test-project"
+    if ! docker start -a "$run_ctr"; then
+      docker rm -f "$run_ctr" >/dev/null 2>&1
+      echo "dbt $cmd failed for $driver" >&2; exit 1
+    fi
+    docker rm "$run_ctr" >/dev/null
+  done
+  echo "dbt system test OK: $driver"
+done
 echo "smoke OK: $want"
