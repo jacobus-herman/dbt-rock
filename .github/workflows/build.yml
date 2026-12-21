@@ -27,7 +27,7 @@ on:
     types: [opened, synchronize, reopened]
     branches: [main] # keep in sync with the repo's default branch
   schedule:
-    - cron: "0 3 * * *" # nightly rebuild of the pinned version (base-image security updates)
+    - cron: "17 3 * * *" # nightly rebuild of the pinned version (base-image security updates)
 
 concurrency:
   group: build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
@@ -59,21 +59,23 @@ env:
 
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
     container:
       image: ghcr.io/${{ github.repository_owner }}/dbt-rock-builder:v1
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - run: bash -n scripts/*.sh && shellcheck scripts/*.sh
       # actionlint is baked into the builder image (pinned to a release, never
       # curl|bash a moving branch); validates workflow syntax incl. expressions
       - run: actionlint .github/workflows/*.yml
 
   resolve:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
     container:
       image: ghcr.io/${{ github.repository_owner }}/dbt-rock-builder:v1
       credentials:
@@ -91,65 +93,74 @@ jobs:
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - id: r
         run: |
+          set -euo pipefail
           v=$(sed -n 's/^version:[[:space:]]*"\([^"]*\)".*/\1/p' rockcraft.yaml | head -n 1)
           bash scripts/check-upstream.sh --shas "$v" # appends sha_amd64/sha_arm64 to $GITHUB_OUTPUT
-          {
-            echo "version=$v"
-            # -c: GITHUB_OUTPUT values must be single-line, so compact JSON
-            echo "variants=$(jq -cRn '[inputs | select(. != "")]' scripts/variants.txt)"
-            if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-              echo "kind=pr"
-              echo "tag_prefix=pr-${{ github.event.pull_request.number }}"
-              echo "skip=false"
+
+          # --- Compute all values first (no side effects) ---
+          version="$v"
+          variants=$(jq -cRn '[inputs | select(. != "")]' scripts/variants.txt)
+
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            kind="pr"
+            tag_prefix="pr-${{ github.event.pull_request.number }}"
+            skip="false"
+            base_digest=""
+          else
+            kind="nightly"
+            echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null
+            base=$(sed -n 's/^build-base:[[:space:]]*//p' rockcraft.yaml)
+            base_digest=$(skopeo inspect "docker://${base/@/:}" --format '{{.Digest}}')
+            short=${base_digest#sha256:}; short=${short:0:12}
+            tag_prefix="nightly-$(date -u +%Y%m%d)-$short"
+            # short-circuit: skip if a nightly image built with this exact base
+            # digest already exists (bare-base rocks carry no base-digest OCI
+            # annotation, so the digest is embedded in the tag itself)
+            if skopeo list-tags "docker://${IMAGE}" | jq -e --arg s "-$short-" \
+                '[.Tags[] | select(startswith("nightly-")) | select(contains($s))] | length > 0' >/dev/null; then
+              echo "nightly image for base $base_digest already exists; nothing to do" >&2
+              skip="true"
             else
-              echo "kind=nightly"
-              # inside the >> $GITHUB_OUTPUT block below, so silence "Login Succeeded!"
-              echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null
-              # ubuntu@26.04 -> docker://ubuntu:26.04
-              base=$(sed -n 's/^build-base:[[:space:]]*//p' rockcraft.yaml)
-              base_digest=$(skopeo inspect "docker://${base/@/:}" --format '{{.Digest}}')
-              short=${base_digest#sha256:}; short=${short:0:12}
+              skip="false"
+            fi
+          fi
+
+          # --- Write outputs (only key=value lines) ---
+          {
+            echo "version=$version"
+            echo "variants=$variants"
+            echo "kind=$kind"
+            echo "tag_prefix=$tag_prefix"
+            echo "skip=$skip"
+            if [ -n "$base_digest" ]; then
               echo "base_digest=$base_digest"
-              echo "tag_prefix=nightly-$(date -u +%Y%m%d)-$short"
-              # short-circuit: skip if a nightly image built with this exact base
-              # digest already exists (bare-base rocks carry no base-digest OCI
-              # annotation, so the digest is embedded in the tag itself)
-              if skopeo list-tags "docker://${IMAGE}" | jq -e --arg s "-$short-" \
-                  '[.Tags[] | select(startswith("nightly-")) | select(contains($s))] | length > 0' >/dev/null; then
-                echo "nightly image for base $base_digest already exists; nothing to do"
-                echo "skip=true"
-              else
-                echo "skip=false"
-              fi
             fi
           } >> "$GITHUB_OUTPUT"
 
   build:
     needs: resolve
     if: needs.resolve.outputs.skip != 'true'
+    timeout-minutes: 30
     strategy:
       fail-fast: false
-      # let all variant x arch jobs queue at once: amd64 runners are plentiful
-      # and start immediately, while arm64 (ubuntu-26.04-arm) jobs may wait for
-      # the smaller shared arm runner pool — a low max-parallel would let waiting
-      # arm jobs block amd64 jobs
-      max-parallel: 22
       matrix:
         variant: ${{ fromJSON(needs.resolve.outputs.variants) }}
-        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
     # runner OS is irrelevant to the rock content (rockcraft builds the rootfs
-    # from build-base itself). NB: there is NO 'ubuntu-latest-arm' label
-    # (unlike macOS) — Ubuntu arm64 runners only have versioned labels; keep
-    # this in sync with what ubuntu-latest points to on x64. The job runs
-    # inside the builder image (rockcraft vendored from its snap, plus
-    # skopeo/umoci/docker CLIs) as root — the runner OS only picks the host
-    # that runs the container, and the builder image is multi-arch.
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-latest' }}
+    # from build-base itself). The job runs inside the builder image (rockcraft
+    # vendored from its snap, plus skopeo/umoci/docker CLIs) as root — the
+    # runner OS only picks the host that runs the container, and the builder
+    # image is multi-arch.
+    runs-on: ${{ matrix.runner }}
     container:
       image: ghcr.io/${{ github.repository_owner }}/dbt-rock-builder:v1
       credentials:
@@ -166,7 +177,7 @@ jobs:
       DBT_BASE_DIGEST: ${{ needs.resolve.outputs.base_digest }}
       TAG_PREFIX: ${{ needs.resolve.outputs.tag_prefix }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       # rockcraft, skopeo and umoci all come from the builder image; the job
@@ -225,7 +236,8 @@ jobs:
   publish-manifests:
     needs: [resolve, build]
     if: needs.resolve.outputs.kind == 'nightly' && needs.build.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
     container:
       image: ghcr.io/${{ github.repository_owner }}/dbt-rock-builder:v1
       credentials:
@@ -268,14 +280,15 @@ jobs:
   cleanup-tags:
     needs: [resolve, publish-manifests]
     if: needs.resolve.outputs.kind == 'nightly'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
     container:
       image: ghcr.io/${{ github.repository_owner }}/dbt-rock-builder:v1
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: prune pr-* tags and old nightly-* versions
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -287,7 +300,8 @@ jobs:
     needs: [resolve, build]
     # fork PRs get a read-only token and cannot be commented on
     if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
     container:
       image: ghcr.io/${{ github.repository_owner }}/dbt-rock-builder:v1
       credentials:
@@ -298,7 +312,7 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number }}
       DBT_VERSION: ${{ needs.resolve.outputs.version }}
     steps:
-      - uses: actions/checkout@v6 # gh pr comment needs a git repo to resolve the PR
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6 # gh pr comment needs a git repo to resolve the PR
       - name: post single summary comment on the PR
         run: |
           jobs=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100" \
@@ -319,9 +333,12 @@ jobs:
 
           Variants: ${variants} × amd64/arm64.
           Images (when all passed): \`ghcr.io/${{ github.repository_owner }}/dbt:pr-${PR_NUMBER}-<variant>-<arch>\`"
-          # keep exactly one bot comment: delete previous ones, then post fresh
-          for id in $(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments?per_page=100" \
-            --jq '[.[] | select(.user.login == "github-actions[bot]")] | .[].id'); do
-            gh api --method DELETE "repos/${{ github.repository }}/issues/comments/${id}" >/dev/null
-          done
-          gh pr comment "$PR_NUMBER" --body "$body"
+          # keep exactly one bot comment: find existing one and edit it, or post new
+          existing_id=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments?per_page=100" \
+            --jq '[.[] | select(.user.login == "github-actions[bot]")] | .[0].id // empty')
+          if [ -n "$existing_id" ]; then
+            gh api --method PATCH "repos/${{ github.repository }}/issues/comments/${existing_id}" \
+              -f body="$body" >/dev/null
+          else
+            gh pr comment "$PR_NUMBER" --body "$body"
+          fi

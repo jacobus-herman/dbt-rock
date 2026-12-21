@@ -31,6 +31,7 @@ ARG CORE24_CHANNEL=latest/stable
 ARG DOCKER_CLI_VERSION=29.10.0      # CLI only; the daemon is the runner's (mounted socket)
 ARG GH_VERSION=2.105.0
 ARG ACTIONLINT_VERSION=1.7.12
+ARG COSIGN_VERSION=3.0.5
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -64,6 +65,12 @@ RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
 RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
     curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_${arch}.tar.gz" \
       | tar -xz -C /usr/local/bin actionlint
+
+# cosign (keyless image signing via Sigstore; used by release.yml and
+# build.yml's publish-manifests job to sign release/nightly images).
+RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    curl -fsSL "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-${arch}" \
+      -o /usr/local/bin/cosign && chmod 0755 /usr/local/bin/cosign
 
 # `snap download` shim: rockcraft stages the pebble snap into every rock by
 # running `snap download`, which needs snapd on a host. The job container has
