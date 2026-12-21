@@ -6,10 +6,10 @@
 # Usage: scripts/smoke-test.sh path/to/dbt_<version>_<arch>.rock <version-tag> [driver...]
 #   e.g. scripts/smoke-test.sh out/dbt_v2.0.11_amd64.rock v2.0.11 postgresql duckdb
 #
-# System test: if tests/fixtures/dbt-project/ exists, it is mounted into the
-# container at runtime and dbt debug + dbt build are run against it. This
-# verifies the rock can execute a real dbt project end-to-end without baking
-# the project into the image.
+# System test: for each driver passed as argument, if tests/fixtures/<driver>/
+# exists, it is mounted into the container at runtime and dbt debug + dbt build
+# are run against it. This verifies the rock can execute a real dbt project
+# end-to-end without baking the project into the image.
 set -euo pipefail
 rock="$1"; want="$2"; shift 2
 img="dbt-smoke:ci"
@@ -41,30 +41,35 @@ user=$(docker inspect --format '{{.Config.User}}' "$img")
 listing=$(docker export "$ctr" | tar -tv --wildcards 'var/cache/dbt')
 owner=$(head -n 1 <<<"$listing" | awk '{print $2}' | cut -d/ -f1)
 [ "$owner" = "$user" ] || { echo "cache dir owner $owner != image user $user" >&2; exit 1; }
-# System test: mount the test fixture project into the container and run dbt
-# against it. This verifies the rock can execute a real dbt project end-to-end
-# (parse, connect, build models, run tests) without baking the project in.
+# System test: for each driver passed as argument, if tests/fixtures/<driver>/
+# exists, mount it into the container and run dbt debug + dbt build against it.
+# This verifies the rock can execute a real dbt project end-to-end (parse,
+# connect, build models, run tests) without baking the project into the image.
+# To add a test for a new driver, create tests/fixtures/<driver>/ with a
+# dbt_project.yml, profiles.yml, and models/ — it will be picked up
+# automatically when the corresponding variant image is smoke-tested.
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-test_project="$script_dir/../tests/fixtures/dbt-project"
-if [ -d "$test_project" ] && [ -n "$(find "$test_project" -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
-  echo "running dbt system test against mounted project..."
-  # Mount the test project read-only; dbt writes targets to /tmp inside the
-  # container. Override DBT_PROJECT_DIR since the image defaults to
-  # /opt/dbt/project which is empty in generic rocks.
+fixtures_dir="$script_dir/../tests/fixtures"
+for driver in "$@"; do
+  test_project="$fixtures_dir/$driver"
+  if [ ! -d "$test_project" ] || [ -z "$(find "$test_project" -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
+    continue
+  fi
+  echo "running dbt system test for driver: $driver"
   docker run --rm \
     -v "$test_project:/tmp/test-project:ro" \
     -e DBT_PROJECT_DIR=/tmp/test-project \
     -e DBT_PROFILES_DIR=/tmp/test-project \
     --entrypoint /usr/bin/dbt \
     "$img" debug --project-dir /tmp/test-project \
-    || { echo "dbt debug failed" >&2; exit 1; }
+    || { echo "dbt debug failed for $driver" >&2; exit 1; }
   docker run --rm \
     -v "$test_project:/tmp/test-project:ro" \
     -e DBT_PROJECT_DIR=/tmp/test-project \
     -e DBT_PROFILES_DIR=/tmp/test-project \
     --entrypoint /usr/bin/dbt \
     "$img" build --project-dir /tmp/test-project \
-    || { echo "dbt build failed" >&2; exit 1; }
-  echo "dbt system test OK"
-fi
+    || { echo "dbt build failed for $driver" >&2; exit 1; }
+  echo "dbt system test OK: $driver"
+done
 echo "smoke OK: $want"
