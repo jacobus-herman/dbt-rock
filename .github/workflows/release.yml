@@ -42,6 +42,7 @@ concurrency:
 permissions:
   contents: write
   packages: write
+  id-token: write # required for cosign keyless signing (Sigstore OIDC)
 
 # run steps execute with bash — job containers default to sh (dash)
 defaults:
@@ -57,7 +58,9 @@ env:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    environment: release # requires manual approval in repo Settings -> Environments
     container:
       image: ghcr.io/${{ github.repository_owner }}/dbt-rock-builder:v1
       credentials:
@@ -67,11 +70,16 @@ jobs:
       PR_NUMBER_INPUT: ${{ github.event.inputs.pr_number }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: resolve which merged PR to release
         id: pr
         run: |
           if [ -n "${PR_NUMBER_INPUT}" ]; then
+            # Validate input is a positive integer to prevent shell injection
+            if ! [[ "${PR_NUMBER_INPUT}" =~ ^[0-9]+$ ]]; then
+              echo "::error::pr_number must be a positive integer, got: ${PR_NUMBER_INPUT}" >&2
+              exit 1
+            fi
             echo "pr_number input: ${PR_NUMBER_INPUT}"
             echo "number=${PR_NUMBER_INPUT}" >> "$GITHUB_OUTPUT"
             exit 0
@@ -172,6 +180,19 @@ jobs:
             # `docker manifest create`, so copy the list as-is with skopeo
             skopeo copy --all "docker://${IMAGE}:${V}-${variant}" "docker://${IMAGE}:latest-${variant}"
           done
+      - name: sign release images with cosign (keyless)
+        if: steps.skip.outputs.skip != 'true'
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          # Sign each version-tagged multi-arch manifest with keyless cosign.
+          # Uses GitHub OIDC -> Fulcio short-lived cert -> Rekor transparency log.
+          # No long-lived keys to manage or leak.
+          while read -r variant; do
+            [ -n "$variant" ] || continue
+            echo "signing ${IMAGE}:${V}-${variant}"
+            cosign sign --yes "${IMAGE}:${V}-${variant}"
+          done < scripts/variants.txt
       - name: git tag + GitHub release
         if: steps.skip.outputs.skip != 'true'
         env:

@@ -1,0 +1,10 @@
+# actionlint configuration
+# https://github.com/rhysd/actionlint/blob/main/docs/config.md
+
+# ubuntu-26.04 and ubuntu-26.04-arm are valid GitHub Actions runner labels
+# (rolled out after actionlint 1.7.12 was released). Allow them explicitly
+# until actionlint is updated to recognize them natively.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
+    - ubuntu-26.04-arm

@@ -1,0 +1,29 @@
+version: 2
+updates:
+  # Keep GitHub Actions up to date
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+    labels:
+      - dependencies
+      - github-actions
+    # Group minor/patch updates to reduce PR noise
+    groups:
+      actions-minor-patch:
+        update-types:
+          - minor
+          - patch
+
+  # Keep Docker base images up to date
+  - package-ecosystem: docker
+    directory: /builder
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:00"
+    labels:
+      - dependencies
+      - docker
