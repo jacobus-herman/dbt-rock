@@ -47,19 +47,23 @@ owner=$(head -n 1 <<<"$listing" | awk '{print $2}' | cut -d/ -f1)
 # arbitrary paths, so /tmp, /var/log/dbt, and /var/target must be pre-created
 # at build time (see scripts/build.sh). Without these, dbt fails at runtime
 # when it tries to write logs/, target/, or temporary files.
-# Uses tar -tv --wildcards (same pattern as the cache dir check above) because
-# tar -t alone may not list empty directories in docker export output.
+# NB: capture full tar output into a variable before using head — piping
+# docker export | tar | head causes SIGPIPE (exit 141) under pipefail when
+# head exits early on large images. Same pattern as the cache dir check above.
 for dir in tmp var/log/dbt var/target; do
-  if [ -z "$(docker export "$ctr" | tar -tv --wildcards "$dir" 2>/dev/null | head -n1)" ]; then
+  dir_listing=$(docker export "$ctr" | tar -tv --wildcards "$dir" 2>/dev/null)
+  if [ -z "$dir_listing" ]; then
     echo "missing writable directory: /$dir" >&2; exit 1
   fi
 done
 # /tmp must be world-writable with sticky bit (1777)
-tmp_perms=$(docker export "$ctr" | tar -tv --wildcards 'tmp' | head -n1 | awk '{print $1}')
+tmp_listing=$(docker export "$ctr" | tar -tv --wildcards 'tmp')
+tmp_perms=$(head -n1 <<<"$tmp_listing" | awk '{print $1}')
 [ "$tmp_perms" = "drwxrwxrwt" ] || { echo "/tmp has wrong permissions: $tmp_perms (expected drwxrwxrwt)" >&2; exit 1; }
 # dbt-specific dirs must be owned by the run user
 for dir in var/log/dbt var/target; do
-  dir_owner=$(docker export "$ctr" | tar -tv --wildcards "$dir" | head -n1 | awk '{print $2}' | cut -d/ -f1)
+  dir_listing=$(docker export "$ctr" | tar -tv --wildcards "$dir")
+  dir_owner=$(head -n1 <<<"$dir_listing" | awk '{print $2}' | cut -d/ -f1)
   [ "$dir_owner" = "$user" ] || { echo "/$dir owner $dir_owner != image user $user" >&2; exit 1; }
 done
 # System test: for each driver passed as argument, if tests/fixtures/<driver>/
