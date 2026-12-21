@@ -115,10 +115,13 @@ fi
 # logs/, target/, and temporary files at runtime.
 # /tmp gets standard 1777 (world-writable, sticky bit) like a normal system.
 # dbt-specific dirs are chowned to the run user so dbt can write there.
+# Placeholder files ensure rockcraft stages these otherwise-empty directories.
 mkdir -p "$CRAFT_PART_INSTALL/tmp"
 chmod 1777 "$CRAFT_PART_INSTALL/tmp"
+touch "$CRAFT_PART_INSTALL/tmp/.gitkeep"
 for dir in /var/log/dbt /var/target; do
   mkdir -p "$CRAFT_PART_INSTALL$dir"
+  touch "$CRAFT_PART_INSTALL$dir/.gitkeep"
   chown "${ROCKCRAFT_DAEMON_UID}:${ROCKCRAFT_DAEMON_GID}" "$CRAFT_PART_INSTALL$dir"
   chmod 0755 "$CRAFT_PART_INSTALL$dir"
 done

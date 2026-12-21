@@ -7,9 +7,9 @@
 #   e.g. scripts/smoke-test.sh out/dbt_v2.0.11_amd64.rock v2.0.11 postgresql duckdb
 #
 # System test: for each driver passed as argument, if tests/fixtures/<driver>/
-# exists, it is copied into the container's writable filesystem and dbt debug +
-# dbt build are run against it. This verifies the rock can execute a real dbt
-# project end-to-end without baking the project into the image.
+# exists, it is copied into a container via docker cp and dbt debug + dbt build
+# are run against it. This verifies the rock can execute a real dbt project
+# end-to-end without baking the project into the image.
 set -euo pipefail
 rock="$1"; want="$2"; shift 2
 img="dbt-smoke:ci"
@@ -47,8 +47,10 @@ owner=$(head -n 1 <<<"$listing" | awk '{print $2}' | cut -d/ -f1)
 # arbitrary paths, so /tmp, /var/log/dbt, and /var/target must be pre-created
 # at build time (see scripts/build.sh). Without these, dbt fails at runtime
 # when it tries to write logs/, target/, or temporary files.
+# Uses tar -tv --wildcards (same pattern as the cache dir check above) because
+# tar -t alone may not list empty directories in docker export output.
 for dir in tmp var/log/dbt var/target; do
-  if ! docker export "$ctr" | tar -t | grep -q "^${dir}/\?$"; then
+  if [ -z "$(docker export "$ctr" | tar -tv --wildcards "$dir" 2>/dev/null | head -n1)" ]; then
     echo "missing writable directory: /$dir" >&2; exit 1
   fi
 done
@@ -61,12 +63,15 @@ for dir in var/log/dbt var/target; do
   [ "$dir_owner" = "$user" ] || { echo "/$dir owner $dir_owner != image user $user" >&2; exit 1; }
 done
 # System test: for each driver passed as argument, if tests/fixtures/<driver>/
-# exists, copy it into the container's writable filesystem and run dbt debug +
+# exists, copy it into a container's writable filesystem and run dbt debug +
 # dbt build against it. This verifies the rock can execute a real dbt project
 # end-to-end (parse, connect, build models, run tests) without baking the
-# project into the image. The fixture is mounted read-only as a source and
-# copied to a writable location, because dbt creates logs/ and target/
-# directories inside the project.
+# project into the image.
+#
+# Uses docker create + docker cp + docker start because the base:bare chiselled
+# rock has no shell — we cannot use `sh -c "cp ... && dbt ..."` inside the
+# container. docker cp writes to the container's writable layer before start.
+#
 # To add a test for a new driver, create tests/fixtures/<driver>/ with a
 # dbt_project.yml, profiles.yml, and models/ — it will be picked up
 # automatically when the corresponding variant image is smoke-tested.
@@ -78,22 +83,19 @@ for driver in "$@"; do
     continue
   fi
   echo "running dbt system test for driver: $driver"
-  # Mount fixture read-only as source, copy to writable /tmp/test-project,
-  # then run dbt. Single container invocation so the copy persists.
-  docker run --rm \
-    -v "$test_project:/tmp/fixture:ro" \
-    -e DBT_PROJECT_DIR=/tmp/test-project \
-    -e DBT_PROFILES_DIR=/tmp/test-project \
-    --entrypoint /bin/sh \
-    "$img" -c "cp -r /tmp/fixture /tmp/test-project && /usr/bin/dbt debug --project-dir /tmp/test-project" \
-    || { echo "dbt debug failed for $driver" >&2; exit 1; }
-  docker run --rm \
-    -v "$test_project:/tmp/fixture:ro" \
-    -e DBT_PROJECT_DIR=/tmp/test-project \
-    -e DBT_PROFILES_DIR=/tmp/test-project \
-    --entrypoint /bin/sh \
-    "$img" -c "cp -r /tmp/fixture /tmp/test-project && /usr/bin/dbt build --project-dir /tmp/test-project" \
-    || { echo "dbt build failed for $driver" >&2; exit 1; }
+  for cmd in debug build; do
+    run_ctr=$(docker create \
+      -e DBT_PROJECT_DIR=/tmp/test-project \
+      -e DBT_PROFILES_DIR=/tmp/test-project \
+      --entrypoint /usr/bin/dbt \
+      "$img" "$cmd" --project-dir /tmp/test-project)
+    docker cp "$test_project" "$run_ctr:/tmp/test-project"
+    if ! docker start -a "$run_ctr"; then
+      docker rm -f "$run_ctr" >/dev/null 2>&1
+      echo "dbt $cmd failed for $driver" >&2; exit 1
+    fi
+    docker rm "$run_ctr" >/dev/null
+  done
   echo "dbt system test OK: $driver"
 done
 echo "smoke OK: $want"
