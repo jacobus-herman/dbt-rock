@@ -137,7 +137,9 @@ jobs:
             echo "kind=$kind"
             echo "tag_prefix=$tag_prefix"
             echo "skip=$skip"
-            [ -n "$base_digest" ] && echo "base_digest=$base_digest"
+            if [ -n "$base_digest" ]; then
+              echo "base_digest=$base_digest"
+            fi
           } >> "$GITHUB_OUTPUT"
 
   build:
