@@ -188,11 +188,11 @@ jobs:
           # Sign each version-tagged multi-arch manifest with keyless cosign.
           # Uses GitHub OIDC -> Fulcio short-lived cert -> Rekor transparency log.
           # No long-lived keys to manage or leak.
-          for variant in $(cat scripts/variants.txt); do
+          while read -r variant; do
             [ -n "$variant" ] || continue
             echo "signing ${IMAGE}:${V}-${variant}"
             cosign sign --yes "${IMAGE}:${V}-${variant}"
-          done
+          done < scripts/variants.txt
       - name: git tag + GitHub release
         if: steps.skip.outputs.skip != 'true'
         env:

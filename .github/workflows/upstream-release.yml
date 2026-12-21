@@ -96,7 +96,7 @@ jobs:
             git fetch origin "$branch" 2>/dev/null || true
             if [ "$remote_sha" != "$local_sha" ]; then
               # Check if the remote branch has commits we don't have (human work)
-              if [ -n "$(git log --oneline HEAD..origin/${branch} 2>/dev/null)" ]; then
+              if [ -n "$(git log --oneline HEAD..origin/"${branch}" 2>/dev/null)" ]; then
                 echo "::error::Branch ${branch} exists on remote with diverged commits (possible human work). Aborting to avoid clobbering." >&2
                 exit 1
               fi
