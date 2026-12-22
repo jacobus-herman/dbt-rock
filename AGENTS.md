@@ -9,17 +9,20 @@ When changing code, update the affected documentation in the same commit:
 | `rockcraft.yaml` (parts, env, base) | `README.md` (Building, Image variants), `CI_CD.md` |
 | `scripts/build.sh` | `README.md`, `CI_CD.md` (Guardrails, Accepted risks) |
 | `scripts/smoke-test.sh` | `README.md` (System tests), `DEVELOPING.md`, `tests/fixtures/README.md` |
+| `scripts/new-project.sh` | `README.md` (Derived project rocks) |
 | `.github/workflows/*.yml` | `CI_CD.md`, `DEVELOPING.md` |
 | `scripts/variants.txt` | `README.md` (Image variants), `tests/fixtures/README.md` |
 | `builder/Dockerfile` | `CI_CD.md` (Builder image section) |
 | `version:` bump in rockcraft.yaml | Version examples in `README.md`, `CI_CD.md`, `DEVELOPING.md` |
-| New `tests/fixtures/<driver>/` | `tests/fixtures/README.md` (Current fixtures table) |
+| New `tests/fixtures/<driver>/` or `examples/<driver>-project/` | `tests/fixtures/README.md` (Current test projects table) |
+| New `examples/<name>/` | `README.md` (Derived project rocks — Example section) |
 | Writable directories in `build.sh` | `README.md`, `CI_CD.md` (Guardrails) |
 
 ### Standing rules
 
 - Never reference `SMOKE_PROJECT_SRC` — that mechanism was removed. System
-  tests use `tests/fixtures/<driver>/` auto-discovery via `docker cp` +
+  tests auto-discover projects from `tests/fixtures/<driver>/` or
+  `examples/<driver>-project/` (first match wins) via `docker cp` +
   `docker start` (no shell in the rock).
 - ADBC drivers are **not pinned** — they are downloaded fresh at build time
   via `dbt system install-drivers`. Never write "driver versions stay pinned"
@@ -38,6 +41,13 @@ When changing code, update the affected documentation in the same commit:
   from tracked docs.
 - Analytics is disabled via `DBT_SEND_ANONYMOUS_USAGE_STATS=false` — do not
   document `.user.yml` or `~/.dbt/` as writable paths.
+- Derived project rocks use the Dockerfile-first pattern: `FROM` the base
+  rock, `COPY --chown=584792:584792` project files to `/opt/dbt/project/`.
+  The scaffolding script is `scripts/new-project.sh`.
+- `dbt deps` cannot run at runtime (no git in the rock). Use multi-stage
+  Dockerfiles to vendor `dbt_packages/` at build time.
+- Never bake credentials into images. Use `{{ env_var('...') }}` interpolation
+  in `profiles.yml` and pass secrets at runtime.
 
 ## Verification
 

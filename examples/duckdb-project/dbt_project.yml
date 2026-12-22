@@ -1,0 +1,12 @@
+name: example_duckdb_project
+version: "1.0"
+config-version: 2
+
+profile: example
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+
+models:
+  example_duckdb_project:
+    +materialized: table

@@ -1,0 +1,27 @@
+version: 2
+
+models:
+  - name: example_model
+    columns:
+      - name: id
+        tests:
+          - not_null
+          - unique
+      - name: name
+        tests:
+          - not_null
+
+  - name: categorized_model
+    columns:
+      - name: record_key
+        tests:
+          - not_null
+          - unique
+      - name: id
+        tests:
+          - not_null
+      - name: category
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['high', 'low']
