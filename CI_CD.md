@@ -15,8 +15,11 @@ Implemented as four workflows:
   variant x arch, smoke tests, and pushes `pr-<n>-<variant>-<arch>` images
   (no version tag yet). Also runs nightly (schedule, default branch): rebuilds
   the version pinned on main as `nightly-<yyyymmdd>-<variant>` manifests so the
-  floating Ubuntu base slices pick up security fixes; the dbt binary and ADBC
-  drivers stay pinned by checksum.
+  floating Ubuntu base slices pick up security fixes. The dbt binary is pinned
+  by version + checksum; ADBC drivers are downloaded fresh at build time.
+  A base-digest short-circuit skips builds when the Ubuntu base hasn't changed,
+  but a forced full rebuild every Monday ensures ADBC driver updates land
+  within a week.
 - `.github/workflows/release.yml` — manually triggered on main (Actions →
   release → Run workflow, or `gh workflow run release.yml --ref main`; the
   optional `pr_number` input defaults to the newest merged PR that still has
@@ -166,3 +169,8 @@ though the snap actually got installed.
   base digest is unchanged: the digest is embedded in the nightly tag
   (`nightly-<yyyymmdd>-<digest12>-<variant>`) and recorded in the image's
   /var/lib/dbt/provenance (bare-base rocks carry no base-digest OCI annotation).
+- ADBC drivers are downloaded fresh at build time (`dbt system install-drivers`
+  fetches latest from the dbt CDN). The base-digest short-circuit does not
+  detect driver version changes, so a forced full rebuild every Monday ensures
+  driver updates land within a week. Driver versions are recorded in
+  /var/lib/dbt/provenance for auditing.
