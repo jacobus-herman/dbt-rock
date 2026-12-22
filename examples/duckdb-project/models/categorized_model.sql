@@ -1,7 +1,7 @@
 -- Model that references the first model and uses a dbt-utils macro
--- dbt_utils.surrogate_key creates a hash from multiple columns
+-- dbt_utils.generate_surrogate_key creates a hash from multiple columns
 select
-    {{ dbt_utils.surrogate_key(['id', 'name']) }} as record_key,
+    {{ dbt_utils.generate_surrogate_key(['id', 'name']) }} as record_key,
     id,
     name,
     value,

@@ -64,4 +64,4 @@ Do **not** add `packages.yml` — the smoke test cannot run `dbt deps`.
 
 | Location | Driver | What it demonstrates |
 |----------|--------|---------------------|
-| `examples/duckdb-project/` | duckdb | Multi-stage Dockerfile, dbt-utils vendoring, `surrogate_key` macro, credentials pattern |
+| `examples/duckdb-project/` | duckdb | Multi-stage Dockerfile, dbt-utils vendoring, `generate_surrogate_key` macro, credentials pattern |
