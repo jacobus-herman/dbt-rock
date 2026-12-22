@@ -11,6 +11,7 @@ When changing code, update the affected documentation in the same commit:
 | `scripts/smoke-test.sh` | `README.md` (System tests), `DEVELOPING.md`, `tests/fixtures/README.md` |
 | `scripts/new-project.sh` | `README.md` (Derived project rocks) |
 | `.github/workflows/*.yml` | `CI_CD.md`, `DEVELOPING.md` |
+| `examples/<name>/Dockerfile` | `CI_CD.md` (validate-example job), `examples/<name>/README.md` |
 | `scripts/variants.txt` | `README.md` (Image variants), `tests/fixtures/README.md` |
 | `builder/Dockerfile` | `CI_CD.md` (Builder image section) |
 | `version:` bump in rockcraft.yaml | Version examples in `README.md`, `CI_CD.md`, `DEVELOPING.md` |
@@ -48,6 +49,12 @@ When changing code, update the affected documentation in the same commit:
   Dockerfiles to vendor `dbt_packages/` at build time.
 - Never bake credentials into images. Use `{{ env_var('...') }}` interpolation
   in `profiles.yml` and pass secrets at runtime.
+- Example Dockerfiles use `ARG BASE_IMAGE` so CI can validate against PR-built
+  images. The `validate-example` job in `build.yml` builds and runs examples/
+  on every same-repo PR. Keep examples working — CI enforces it.
+- Generated Dockerfiles and docs should only reference release tags
+  (`v2.0.15-duckdb`) and `latest-<variant>` — never `pr-<n>-*` images, which
+  are internal CI artifacts users should never use.
 
 ## Verification
 

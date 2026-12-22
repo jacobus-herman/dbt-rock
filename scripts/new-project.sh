@@ -143,6 +143,11 @@ if [ "$has_packages" = "true" ]; then
 #
 # Build:  docker build -t my-dbt-project .
 # Run:    docker run --rm my-dbt-project build
+#
+# Override the base image at build time (e.g. to use a nightly):
+#   docker build --build-arg BASE_IMAGE=ghcr.io/<owner>/dbt:latest-${variant} .
+
+ARG BASE_IMAGE=${registry}:${dbt_version}-${variant}
 
 # Stage 1: Vendor dbt packages (the chiselled rock has no git)
 FROM ubuntu:26.04 AS deps
@@ -156,7 +161,7 @@ COPY dbt_project.yml packages.yml profiles.yml ./
 RUN dbt deps --project-dir /build --profiles-dir /build
 
 # Stage 2: Final image based on the chiselled rock
-FROM ${registry}:${dbt_version}-${variant}
+FROM \${BASE_IMAGE}
 
 EOF
     printf '%s\n' "${copy_targets[@]}"
@@ -180,8 +185,12 @@ else
 #
 # The base image sets DBT_PROJECT_DIR=/opt/dbt/project.
 # Files are owned by _daemon_ (uid/gid 584792).
+#
+# Override the base image at build time (e.g. to use a nightly):
+#   docker build --build-arg BASE_IMAGE=ghcr.io/<owner>/dbt:latest-${variant} .
 
-FROM ${registry}:${dbt_version}-${variant}
+ARG BASE_IMAGE=${registry}:${dbt_version}-${variant}
+FROM \${BASE_IMAGE}
 
 EOF
     printf '%s\n' "${copy_targets[@]}"

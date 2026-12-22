@@ -3,6 +3,11 @@
 #
 # Build:  docker build -t my-dbt-project .
 # Run:    docker run --rm my-dbt-project build
+#
+# Override the base image at build time (e.g. to use a nightly):
+#   docker build --build-arg BASE_IMAGE=ghcr.io/<owner>/dbt:latest-duckdb .
+
+ARG BASE_IMAGE=ghcr.io/jacobus-herman/dbt:v2.0.15-duckdb
 
 # Stage 1: Vendor dbt packages (the chiselled rock has no git)
 FROM ubuntu:26.04 AS deps
@@ -16,7 +21,7 @@ COPY dbt_project.yml packages.yml profiles.yml ./
 RUN dbt deps --project-dir /build --profiles-dir /build
 
 # Stage 2: Final image based on the chiselled rock
-FROM ghcr.io/jacobus-herman/dbt:v2.0.15-duckdb
+FROM ${BASE_IMAGE}
 
 COPY --chown=584792:584792 models/ /opt/dbt/project/models/
 COPY --chown=584792:584792 seeds/ /opt/dbt/project/seeds/

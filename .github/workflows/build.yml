@@ -239,6 +239,41 @@ jobs:
             "docker://${IMAGE}:${TAG_PREFIX}-${{ matrix.variant }}-${{ matrix.arch }}"
           echo "pushed ${IMAGE}:${TAG_PREFIX}-${{ matrix.variant }}-${{ matrix.arch }}"
 
+  # PR only: validate that the example derived-project Dockerfile actually
+  # builds and runs against the PR-built base image. This catches broken
+  # base image URLs, COPY paths, ownership issues, and multi-stage deps
+  # failures before consumers discover them.
+  #
+  # Uses the PR-built duckdb/amd64 image as BASE_IMAGE via build arg.
+  # Skipped for fork PRs (read-only token — PR images are not pushed).
+  validate-example:
+    needs: [resolve, build]
+    if: >
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.resolve.outputs.skip != 'true' &&
+      needs.build.result == 'success'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/dbt
+      TAG_PREFIX: ${{ needs.resolve.outputs.tag_prefix }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: login to GHCR
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: build example derived image against PR-built base
+        run: |
+          docker build \
+            --build-arg BASE_IMAGE="${IMAGE}:${TAG_PREFIX}-duckdb-amd64" \
+            -t example-validate \
+            examples/duckdb-project/
+      - name: run dbt debug in example image
+        run: docker run --rm example-validate debug
+      - name: run dbt build in example image (validates dbt-utils vendoring)
+        run: docker run --rm example-validate build
+
   # Nightly only: publish the multi-arch manifests after ALL arch cells of
   # build finished (running this per-cell raced on the same tag and could
   # reference a not-yet-pushed sibling arch). latest-<variant> points at the
