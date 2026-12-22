@@ -23,6 +23,9 @@ RUN dbt deps --project-dir /build --profiles-dir /build
 # Stage 2: Final image based on the chiselled rock
 FROM ${BASE_IMAGE}
 
+# profiles.yml is copied to the project directory — point dbt there
+ENV DBT_PROFILES_DIR=/opt/dbt/project
+
 COPY --chown=584792:584792 models/ /opt/dbt/project/models/
 COPY --chown=584792:584792 seeds/ /opt/dbt/project/seeds/
 COPY --chown=584792:584792 dbt_project.yml /opt/dbt/project/

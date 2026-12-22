@@ -24,6 +24,10 @@ environment:
   # rocks by the dbt-project part below. The --project-dir flag overrides it
   # (e.g. when mounting a project at runtime into the generic rock).
   DBT_PROJECT_DIR: /opt/dbt/project
+  # Default profiles directory — profiles.yml is expected alongside
+  # dbt_project.yml in the project directory. Without this, dbt searches
+  # the container's / and ~/.dbt/ instead of the project directory.
+  DBT_PROFILES_DIR: /opt/dbt/project
   # Writable directories for dbt runtime artifacts. In a base:bare chiselled
   # rock the run user cannot create directories at arbitrary paths, so these
   # are pre-created and chowned to _daemon_ at build time (see build.sh).
@@ -73,10 +77,10 @@ parts:
     # license texts under /usr/share/doc/*/copyright are
     # kept on purpose for license compliance/auditability (a few KB).
   # Optional project layer, so this same rockcraft.yaml builds both the generic
-  # base rock and derived project rocks (the "rockcraft re-build" path in
-  # DIRECTION.md): drop a dbt project into the repo's project/ directory and
-  # pack again — its files land at /opt/dbt/project (matching DBT_PROJECT_DIR).
-  # With no project files the part stages nothing and the rock is unchanged.
+  # base rock and derived project rocks: drop a dbt project into the repo's
+  # project/ directory and pack again — its files land at /opt/dbt/project
+  # (matching DBT_PROJECT_DIR). With no project files the part stages nothing
+  # and the rock is unchanged.
   #
   # Deliberately no `source:`: a missing source directory fails the build, and
   # craft-parts cannot fingerprint an untracked source, so after changing files

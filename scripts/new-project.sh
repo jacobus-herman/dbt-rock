@@ -163,6 +163,9 @@ RUN dbt deps --project-dir /build --profiles-dir /build
 # Stage 2: Final image based on the chiselled rock
 FROM \${BASE_IMAGE}
 
+# profiles.yml is copied to the project directory — point dbt there
+ENV DBT_PROFILES_DIR=/opt/dbt/project
+
 EOF
     printf '%s\n' "${copy_targets[@]}"
     cat << EOF
@@ -191,6 +194,9 @@ else
 
 ARG BASE_IMAGE=${registry}:${dbt_version}-${variant}
 FROM \${BASE_IMAGE}
+
+# profiles.yml is copied to the project directory — point dbt there
+ENV DBT_PROFILES_DIR=/opt/dbt/project
 
 EOF
     printf '%s\n' "${copy_targets[@]}"

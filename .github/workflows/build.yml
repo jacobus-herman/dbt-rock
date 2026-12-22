@@ -271,9 +271,9 @@ jobs:
             -t example-validate \
             examples/duckdb-project/
       - name: run dbt debug in example image
-        run: docker run --rm example-validate debug
+        run: docker run --rm -e DBT_PROFILES_DIR=/opt/dbt/project example-validate debug
       - name: run dbt build in example image (validates dbt-utils vendoring)
-        run: docker run --rm example-validate build
+        run: docker run --rm -e DBT_PROFILES_DIR=/opt/dbt/project example-validate build
 
   # Nightly only: publish the multi-arch manifests after ALL arch cells of
   # build finished (running this per-cell raced on the same tag and could
