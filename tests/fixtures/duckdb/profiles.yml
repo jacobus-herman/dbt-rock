@@ -3,5 +3,5 @@ default:
   outputs:
     dev:
       type: duckdb
-      path: /tmp/dbt_rock_system_test.duckdb
+      path: /tmp/smoke_test.duckdb
       threads: 4

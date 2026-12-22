@@ -1,4 +1,4 @@
-name: dbt_rock_system_test
+name: dbt_rock_smoke_test
 version: "1.0"
 config-version: 2
 
@@ -6,8 +6,7 @@ profile: default
 
 model-paths: ["models"]
 seed-paths: ["seeds"]
-test-paths: ["tests"]
 
 models:
-  dbt_rock_system_test:
+  dbt_rock_smoke_test:
     +materialized: table

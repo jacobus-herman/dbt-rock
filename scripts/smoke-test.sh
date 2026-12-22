@@ -69,27 +69,46 @@ for dir in var/log/dbt var/target home/dbt; do
   dir_owner=$(head -n1 <<<"$dir_listing" | awk '{print $2}' | cut -d/ -f1)
   [ "$dir_owner" = "$user" ] || { echo "/$dir owner $dir_owner != image user $user" >&2; exit 1; }
 done
-# System test: for each driver passed as argument, if tests/fixtures/<driver>/
-# exists, copy it into a container's writable filesystem and run dbt debug +
-# dbt build against it. This verifies the rock can execute a real dbt project
-# end-to-end (parse, connect, build models, run tests) without baking the
-# project into the image.
+# System test: for each driver passed as argument, find a test project and
+# run dbt debug + dbt build against it inside a container. Searches:
+#   1. tests/fixtures/<driver>/     — minimal CI test fixture
+#   2. examples/<driver>-project/   — documentation example (doubles as test)
+# This verifies the rock can execute a real dbt project end-to-end (parse,
+# connect, build models, run tests) without baking the project into the image.
 #
 # Uses docker create + docker cp + docker start because the base:bare chiselled
 # rock has no shell — we cannot use `sh -c "cp ... && dbt ..."` inside the
 # container. docker cp writes to the container's writable layer before start.
 #
-# To add a test for a new driver, create tests/fixtures/<driver>/ with a
-# dbt_project.yml, profiles.yml, and models/ — it will be picked up
-# automatically when the corresponding variant image is smoke-tested.
+# To add a test for a new driver, create tests/fixtures/<driver>/ or
+# examples/<driver>-project/ with a dbt_project.yml, profiles.yml, and models/.
+# Note: fixtures must NOT have packages.yml — the rock has no git, so
+# `dbt deps` cannot run in the smoke test container. The dbt deps path is
+# demonstrated by examples/ (multi-stage Dockerfile), not exercised by CI.
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-fixtures_dir="$script_dir/../tests/fixtures"
 for driver in "$@"; do
-  test_project="$fixtures_dir/$driver"
-  if [ ! -d "$test_project" ] || [ -z "$(find "$test_project" -mindepth 1 ! -name .gitkeep -print -quit)" ]; then
+  # Search for a test project: fixtures first, then examples
+  test_project=""
+  for candidate in \
+    "$script_dir/../tests/fixtures/$driver" \
+    "$script_dir/../examples/$driver-project"; do
+    if [ -d "$candidate" ] && [ -n "$(find "$candidate" -mindepth 1 ! -name .gitkeep ! -name Dockerfile ! -name 'Dockerfile.*' ! -name README.md -print -quit)" ]; then
+      test_project="$candidate"
+      break
+    fi
+  done
+  if [ -z "$test_project" ]; then
     continue
   fi
-  echo "running dbt system test for driver: $driver"
+  # Safety net: skip projects with packages.yml. The rock has no git, so
+  # `dbt deps` cannot run in the smoke test container. Fixtures in
+  # tests/fixtures/ should never have packages.yml; this catches cases
+  # where only an example (with deps) exists for a driver.
+  if [ -f "$test_project/packages.yml" ]; then
+    echo "skipping $driver: $test_project has packages.yml (dbt deps needs docker build)" >&2
+    continue
+  fi
+  echo "running dbt system test for driver: $driver (from ${test_project##*/})"
   for cmd in debug build; do
     run_ctr=$(docker create \
       -e DBT_PROJECT_DIR=/tmp/test-project \

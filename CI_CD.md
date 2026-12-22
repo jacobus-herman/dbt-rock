@@ -13,7 +13,10 @@ Implemented as four workflows:
 - `.github/workflows/build.yml` — on every PR to main: resolves version +
   SHA256s (`check-upstream.sh --shas`), builds one rock per ADBC driver
   variant x arch, smoke tests, and pushes `pr-<n>-<variant>-<arch>` images
-  (no version tag yet). Also runs nightly (schedule, default branch): rebuilds
+  (no version tag yet). Also validates the example derived-project Dockerfile
+  (`examples/duckdb-project/`) by building it against the PR-built base image
+  and running `dbt debug` + `dbt build` — catches broken example Dockerfiles
+  before consumers discover them. Also runs nightly (schedule, default branch): rebuilds
   the version pinned on main as `nightly-<yyyymmdd>-<variant>` manifests so the
   floating Ubuntu base slices pick up security fixes. The dbt binary is pinned
   by version + checksum; ADBC drivers are downloaded fresh at build time.

@@ -64,36 +64,116 @@ Accepted risk: the image sets
 `DBT_ALLOW_EXPERIMENTAL_ADAPTERS=true` because the postgresql adapter is
 experimental in dbt OSS v2.
 
-## Project rocks
+## Derived project rocks
 
-The same `rockcraft.yaml` also builds derived project rocks (the "rockcraft
-re-build" path in `DIRECTION.md`): the optional `dbt-project` part copies the
-repo's `project/` directory into the rock at `/opt/dbt/project`.
+Build your own dbt project image on top of the base rock. Two approaches:
 
-    # drop your dbt project (dbt_project.yml, models/, seeds/, ...) into project/
-    rockcraft clean dbt-project # parts are cached; clean after editing project/
-    rockcraft pack
+### Dockerfile (recommended)
 
-- With `project/` absent or holding only its `.gitkeep` placeholder, the part
-  stages nothing and the rock is identical to the generic base rock.
-- The image sets `DBT_PROJECT_DIR=/opt/dbt/project`, so `dbt build` & co. find
-  the baked-in project without flags; `--project-dir` overrides it (e.g. when
-  mounting a project at runtime into the generic rock).
-- Project files are owned by the run user (`_daemon_`, uid 584792), like the
-  driver cache.
-- `project/` contents are gitignored — dbt projects often contain
-  `profiles.yml` with credentials; `git add -f` only if you intentionally
-  want to commit one.
-- Runtime `dbt deps` cannot work in the chiselled rock (no git); vendor
-  packages at build time instead (see `DIRECTION.md`).
+The simplest path — a plain Dockerfile `FROM` the base rock:
+
+```dockerfile
+FROM ghcr.io/<owner>/dbt:v2.0.15-duckdb
+
+COPY --chown=584792:584792 dbt_project.yml profiles.yml /opt/dbt/project/
+COPY --chown=584792:584792 models/ /opt/dbt/project/models/
+COPY --chown=584792:584792 seeds/ /opt/dbt/project/seeds/
+
+ENTRYPOINT ["/usr/bin/dbt"]
+CMD ["--version"]
+```
+
+```bash
+docker build -t my-dbt-project .
+docker run --rm my-dbt-project debug   # verify connection
+docker run --rm my-dbt-project build   # run models + tests
+```
+
+**Key patterns:**
+
+- **Base image:** `ghcr.io/<owner>/dbt:<dbt-version>-<variant>` — pick the
+  variant matching your adapter (e.g. `duckdb`, `postgresql`, `snowflake`).
+- **File ownership:** The rock runs as `_daemon_` (uid/gid 584792). All
+  `COPY` instructions must use `--chown=584792:584792`.
+- **Project location:** The base image sets `DBT_PROJECT_DIR=/opt/dbt/project`.
+  Copy your project there and dbt finds it without flags.
+
+### Scaffolding script
+
+Generate a Dockerfile automatically from an existing dbt project:
+
+```bash
+scripts/new-project.sh ./my-dbt-project
+# Detects adapter from profiles.yml, dbt version from rockcraft.yaml,
+# and packages.yml for dbt deps. Generates Dockerfile in the project directory.
+
+scripts/new-project.sh ./my-dbt-project --variant postgresql --dbt-version v2.0.15
+# Override auto-detection with explicit flags.
+```
+
+### dbt deps (packages.yml)
+
+The chiselled rock has **no git**, so `dbt deps` cannot run at runtime.
+Packages must be vendored at build time using a multi-stage Dockerfile:
+
+```dockerfile
+# Stage 1: Vendor packages (full Ubuntu with git + dbt)
+FROM ubuntu:26.04 AS deps
+RUN apt-get update && apt-get install -y git python3 python3-pip
+RUN pip3 install --break-system-packages dbt-duckdb
+WORKDIR /build
+COPY dbt_project.yml packages.yml profiles.yml ./
+RUN dbt deps --project-dir /build --profiles-dir /build
+
+# Stage 2: Final image
+FROM ghcr.io/<owner>/dbt:v2.0.15-duckdb
+COPY --chown=584792:584792 --from=deps /build/dbt_packages/ /opt/dbt/project/dbt_packages/
+# ... other COPY lines ...
+```
+
+The scaffolding script generates this automatically when `packages.yml` is
+detected. See `examples/duckdb-project/Dockerfile.with-deps` for a complete
+example.
+
+### Credentials
+
+**Never bake `profiles.yml` with real credentials into the image.** Use
+environment variable interpolation:
+
+```yaml
+# profiles.yml
+outputs:
+  prod:
+    type: postgresql
+    host: "{{ env_var('DBT_HOST') }}"
+    password: "{{ env_var('DBT_PASSWORD') }}"
+```
+
+```bash
+docker run --rm -e DBT_HOST=... -e DBT_PASSWORD=... my-image build
+```
+
+### Rockcraft re-build (alternative)
+
+For fully rock-native builds, drop your project into this repo's `project/`
+directory and run `rockcraft pack`. The `dbt-project` part copies it into
+the rock at `/opt/dbt/project`. This approach is useful for contributing
+project rocks back to this repo, but the Dockerfile approach is recommended
+for independent consumer projects.
+
+### Example
+
+See `examples/duckdb-project/` for a complete working example with models,
+seeds, tests, and both Dockerfile variants (simple + multi-stage for deps).
 
 ## System tests
 
-The smoke test (`scripts/smoke-test.sh`) auto-discovers driver-specific test
-projects in `tests/fixtures/<driver>/`. When a variant image is built, the
-smoke test copies the matching fixture into a container and runs `dbt debug` +
-`dbt build` against it. See `tests/fixtures/README.md` for how to add tests
-for new drivers.
+The smoke test (`scripts/smoke-test.sh`) auto-discovers test projects for each
+driver variant. It searches `tests/fixtures/<driver>/` first, then
+`examples/<driver>-project/` — so a documented example can double as the CI
+test. The project is copied into a container via `docker cp` and `dbt debug` +
+`dbt build` are run against it. See `tests/fixtures/README.md` for how to add
+tests for new drivers.
 
 ## Licenses
 

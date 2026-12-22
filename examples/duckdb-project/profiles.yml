@@ -1,0 +1,7 @@
+example:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: /tmp/example.duckdb
+      threads: 4

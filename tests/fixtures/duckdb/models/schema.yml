@@ -1,22 +1,7 @@
 version: 2
 
 models:
-  - name: example_model
-    description: "Generates 10 rows of test data"
-    columns:
-      - name: id
-        tests:
-          - not_null
-          - unique
-      - name: name
-        tests:
-          - not_null
-      - name: value
-        tests:
-          - not_null
-
-  - name: filtered_model
-    description: "Filters example_model to value > 50"
+  - name: smoke_model
     columns:
       - name: id
         tests:
