@@ -33,10 +33,10 @@ daemon (`sudo systemctl start docker`, your user in the `docker` group).
     bash -n scripts/*.sh                 # syntax
     shellcheck scripts/*.sh              # shell lint
     actionlint .github/workflows/*.yml   # workflow syntax + expression contexts
-                                           # (catches e.g. `env` used in strategy.matrix,
-                                           # bad runs-on labels need a runner though)
+                                           # (custom runner labels like ubuntu-26.04
+                                           # are allowed via .github/actionlint.yaml)
     bash scripts/check-upstream.sh                  # prints upgrade=... for the pinned version
-    bash scripts/check-upstream.sh --shas v2.0.11   # prints the release tarball SHA256s
+    bash scripts/check-upstream.sh --shas v2.0.15   # prints the release tarball SHA256s
 
 ## Full local build + smoke test
 
@@ -51,14 +51,15 @@ mode — needs root, so either run inside the builder image as above or with
 The script resolves the pinned `version:` from `rockcraft.yaml`, fetches the
 SHA256s via `check-upstream.sh --shas`, packs with rockcraft and runs
 `scripts/smoke-test.sh` (dbt `--version`, cached ADBC drivers, cache ownership,
-`DBT_PROJECT_DIR` image env). When the repo's `project/` dir holds a real dbt
-project, the pack bakes it into the rock and the smoke test also verifies
-`/opt/dbt/project` matches it. The smoke test needs the docker daemon — when
-running inside the builder image, mount the host socket as shown above.
+writable runtime directories, `DBT_PROJECT_DIR` image env). If
+`tests/fixtures/<driver>/` exists for the tested variant, the smoke test also
+copies it into a container and runs `dbt debug` + `dbt build` against it.
+The smoke test needs the docker daemon — when running inside the builder
+image, mount the host socket as shown above.
 
 ## What cannot be tested locally
 
-- GitHub-hosted runner labels (`ubuntu-latest`, `ubuntu-26.04-arm`) and queue
+- GitHub-hosted runner labels (`ubuntu-26.04`, `ubuntu-26.04-arm`) and queue
   behavior — check `Requested labels:` in the job log if a job never starts.
 - Artifact upload/download action version skew — keep `upload-artifact` and
   `download-artifact` on the same major.

@@ -10,27 +10,27 @@ variables, so a pipeline can build any dbt OSS release:
 
 | Variable           | Default                      | Purpose                                        |
 |--------------------|------------------------------|------------------------------------------------|
-| `DBT_VERSION`      | `version:` in rockcraft.yaml (release tag, e.g. `v2.0.11`; bare `2.0.11` also accepted) | dbt release to package |
+| `DBT_VERSION`      | `version:` in rockcraft.yaml (release tag, e.g. `v2.0.15`; bare `2.0.15` also accepted) | dbt release to package |
 | `DBT_SHA256_AMD64` | (required for amd64 builds)  | SHA256 of the x86_64 release tarball           |
 | `DBT_SHA256_ARM64` | (required for arm64 builds)  | SHA256 of the aarch64 release tarball          |
 | `DBT_ADBC_DRIVERS` | (required — no default)      | ADBC drivers to cache: space-separated names, `all`, or `none` |
 
 The SHAs come from the release's `SHA256SUMS`. Example:
 
-    DBT_VERSION=v2.0.11 \
-    DBT_SHA256_AMD64=bf468f6f43f6d64eb636c2dd9deb7d1eb17f7c57a09d509c0836b44c60688b4c \
-    DBT_SHA256_ARM64=68192de14b71e490209104ab7b3ee022be35db0b2b9f4870e50dcd142fe52d9f \
+    DBT_VERSION=v2.0.15 \
+    DBT_SHA256_AMD64=<sha256-of-x86_64-tarball> \
+    DBT_SHA256_ARM64=<sha256-of-aarch64-tarball> \
       rockcraft pack
 
 Note: rockcraft 1.x does not interpolate env vars in `rockcraft.yaml`, so the
 image's `version:` label stays as written there; a pipeline building other
-versions should set it too (e.g. `yq -i '.version = env(DBT_VERSION)' rockcraft.yaml`).
+versions should set it too (e.g. `yq -i ".version = \"${DBT_VERSION}\"" rockcraft.yaml`).
 The build fails if `DBT_VERSION` does not match `version:` in rockcraft.yaml
 (set `DBT_ALLOW_VERSION_MISMATCH=1` to override).
 
 After packing, smoke test the rock:
 
-    scripts/smoke-test.sh out/dbt_v2.0.11_amd64.rock v2.0.11 postgresql duckdb
+    scripts/smoke-test.sh out/dbt_v2.0.15_amd64.rock v2.0.15 postgresql duckdb
 
 See `CI_CD.md` for the full pipeline.
 
@@ -44,18 +44,21 @@ arch, published as multi-arch manifests `ghcr.io/<owner>/dbt:<version>-<variant>
 `<version>`, `latest`, or combined `default` tag — every image names exactly
 one driver variant.
 
-    docker pull ghcr.io/<owner>/dbt:v2.0.11-duckdb       # release artifact
-    docker pull ghcr.io/<owner>/dbt:v2.0.11-postgresql   # postgresql only
+    docker pull ghcr.io/<owner>/dbt:v2.0.15-duckdb       # release artifact
+    docker pull ghcr.io/<owner>/dbt:v2.0.15-postgresql   # postgresql only
     docker pull ghcr.io/<owner>/dbt:latest-duckdb        # newest nightly of the latest version
 
 The `<version>-<variant>` tags are immutable release artifacts. In addition, a
 nightly build re-publishes the pinned version with fresh Ubuntu base slices as
 `ghcr.io/<owner>/dbt:nightly-<yyyymmdd>-<base-digest>-<variant>` (e.g.
-`nightly-20261122-a1b2c3d4e5f6-duckdb`) for security updates — the dbt binary
-and driver versions stay pinned. If the `ubuntu@26.04` base digest is unchanged,
-the nightly build is skipped so identical content is never re-tagged.
-`latest-<variant>` always points at the newest nightly of the latest dbt
-version (seeded from the release manifest, then re-pointed by each nightly).
+`nightly-20261122-a1b2c3d4e5f6-duckdb`) for security updates. The dbt binary
+stays pinned by version + checksum; ADBC drivers are downloaded fresh at build
+time (`dbt system install-drivers` fetches latest from the dbt CDN). A
+base-digest short-circuit skips nightly builds when the Ubuntu base hasn't
+changed, but a forced full rebuild every Monday ensures driver updates land
+within a week. `latest-<variant>` always points at the newest nightly of the
+latest dbt version (seeded from the release manifest, then re-pointed by each
+nightly).
 
 Accepted risk: the image sets
 `DBT_ALLOW_EXPERIMENTAL_ADAPTERS=true` because the postgresql adapter is
@@ -83,11 +86,14 @@ repo's `project/` directory into the rock at `/opt/dbt/project`.
   want to commit one.
 - Runtime `dbt deps` cannot work in the chiselled rock (no git); vendor
   packages at build time instead (see `DIRECTION.md`).
-- Smoke test a project rock by pointing `SMOKE_PROJECT_SRC` at the copied
-  directory (also done automatically by `scripts/local-build-test.sh` and CI
-  when `project/` is populated):
 
-      SMOKE_PROJECT_SRC=project scripts/smoke-test.sh out/dbt_<version>_<arch>.rock <version> <drivers...>
+## System tests
+
+The smoke test (`scripts/smoke-test.sh`) auto-discovers driver-specific test
+projects in `tests/fixtures/<driver>/`. When a variant image is built, the
+smoke test copies the matching fixture into a container and runs `dbt debug` +
+`dbt build` against it. See `tests/fixtures/README.md` for how to add tests
+for new drivers.
 
 ## Licenses
 

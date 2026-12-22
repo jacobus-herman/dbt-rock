@@ -15,8 +15,11 @@ Implemented as four workflows:
   variant x arch, smoke tests, and pushes `pr-<n>-<variant>-<arch>` images
   (no version tag yet). Also runs nightly (schedule, default branch): rebuilds
   the version pinned on main as `nightly-<yyyymmdd>-<variant>` manifests so the
-  floating Ubuntu base slices pick up security fixes; the dbt binary and ADBC
-  drivers stay pinned by checksum.
+  floating Ubuntu base slices pick up security fixes. The dbt binary is pinned
+  by version + checksum; ADBC drivers are downloaded fresh at build time.
+  A base-digest short-circuit skips builds when the Ubuntu base hasn't changed,
+  but a forced full rebuild every Monday ensures ADBC driver updates land
+  within a week.
 - `.github/workflows/release.yml` — manually triggered on main (Actions →
   release → Run workflow, or `gh workflow run release.yml --ref main`; the
   optional `pr_number` input defaults to the newest merged PR that still has
@@ -49,7 +52,7 @@ multi-arch `<version>-<variant>` manifests (no bare `<version>`, `latest`, or
 combined default tag — every image names exactly one driver variant).
 Variants: one per driver, with `duckdb` shipping both duckdb and duckdb_extended.
 
-## Steps (per dbt release tag, e.g. `v2.0.11`)
+## Steps (per dbt release tag, e.g. `v2.0.15`)
 
 1. Resolve inputs — never hand-copy hashes:
    `DBT_VERSION=<tag>`; fetch
@@ -57,7 +60,7 @@ Variants: one per driver, with `duckdb` shipping both duckdb and duckdb_extended
    and parse out `DBT_SHA256_AMD64` / `DBT_SHA256_ARM64`.
 2. Align the image label with the release (rockcraft 1.x cannot interpolate
    env vars in `rockcraft.yaml`):
-   `yq -i '.version = env(DBT_VERSION)' rockcraft.yaml`
+   `yq -i ".version = \"${DBT_VERSION}\"" rockcraft.yaml`
    The build also self-checks this and fails on mismatch
    (override only with `DBT_ALLOW_VERSION_MISMATCH=1`).
 3. Lint: `shellcheck scripts/build.sh` and `rockcraft expand-extensions`.
@@ -108,7 +111,8 @@ though the snap actually got installed.
   Snap Store API.
 - Also baked in (pinned versions): docker CLI (talks to the host daemon via the
   `/var/run/docker.sock` that the runner mounts into job containers), `gh`,
-  `git`, `jq`, `curl`, `shellcheck`, `actionlint`.
+  `git`, `jq`, `curl`, `shellcheck`, `actionlint`, `cosign` (keyless image
+  signing via Sigstore).
 - The image is versioned separately from the dbt rocks, as its own GHCR
   package `dbt-rock-builder`: `v1` + `latest` (mutable, rebuilt on pushes to
   main that touch `builder/**` or the builder workflow) and `sha-<n>`
@@ -123,19 +127,19 @@ though the snap actually got installed.
 
 ## Runner requirements
 
-- runners: `ubuntu-latest` (amd64) and `ubuntu-26.04-arm` (arm64); the runner
+- runners: `ubuntu-26.04` (amd64) and `ubuntu-26.04-arm` (arm64); the runner
   OS does not affect the rock content (rockcraft builds the rootfs from
   `build-base` itself, inside the builder container).
   Note: there is **no `ubuntu-latest-arm` label** (that alias exists only for
   macOS) — Ubuntu arm64 runners only have versioned labels (`ubuntu-26.04-arm`,
-  `ubuntu-24.04-arm`, ...), so keep the arm label in sync with what
-  `ubuntu-latest` points to. GitHub has no queue timeout for hosted runners —
-  `timeout-minutes` only covers execution — so a `runs-on` label that matches
-  no runner leaves the job queued forever; cancel the run manually in that case.
+  `ubuntu-24.04-arm`, ...). The `.github/actionlint.yaml` config allows the
+  `ubuntu-26.04` labels since actionlint 1.7.12 predates them. GitHub has no
+  queue timeout for hosted runners — `timeout-minutes` only covers execution —
+  so a `runs-on` label that matches no runner leaves the job queued forever;
+  cancel the run manually in that case.
   Arm runners are also a smaller shared pool, so arm jobs may legitimately wait
   at "Waiting for a runner to pick up this job" while amd64 jobs start
-  immediately (build.yml uses max-parallel: 22 so waiting arm jobs don't block
-  amd64 ones).
+  immediately.
 - the runner mounts the workspace and `/var/run/docker.sock` into job
   containers (smoke test + `docker manifest` commands use the host daemon)
 - network access to `github.com`, `ghcr.io` and `public.cdn.getdbt.com` (driver
@@ -166,3 +170,8 @@ though the snap actually got installed.
   base digest is unchanged: the digest is embedded in the nightly tag
   (`nightly-<yyyymmdd>-<digest12>-<variant>`) and recorded in the image's
   /var/lib/dbt/provenance (bare-base rocks carry no base-digest OCI annotation).
+- ADBC drivers are downloaded fresh at build time (`dbt system install-drivers`
+  fetches latest from the dbt CDN). The base-digest short-circuit does not
+  detect driver version changes, so a forced full rebuild every Monday ensures
+  driver updates land within a week. Driver versions are recorded in
+  /var/lib/dbt/provenance for auditing.

@@ -9,8 +9,11 @@
 #   manifests.
 # - schedule (nightly, default branch only): rebuild the version pinned in
 #   rockcraft.yaml so the floating Ubuntu base slices pick up security fixes.
-#   The dbt binary and ADBC drivers are immutable pinned artifacts; only the
-#   base changes. Pushed as nightly-<yyyymmdd>-<variant> manifests.
+#   The dbt binary is pinned by version; ADBC drivers are downloaded fresh at
+#   build time. The base-digest short-circuit skips builds when the Ubuntu
+#   base hasn't changed, but a forced full rebuild every Monday ensures ADBC
+#   driver updates land within a week. Pushed as nightly-<yyyymmdd>-<variant>
+#   manifests.
 #
 # Fork PRs build + smoke test but skip the image push (read-only token).
 #
@@ -118,10 +121,22 @@ jobs:
             base_digest=$(skopeo inspect "docker://${base/@/:}" --format '{{.Digest}}')
             short=${base_digest#sha256:}; short=${short:0:12}
             tag_prefix="nightly-$(date -u +%Y%m%d)-$short"
+            # Force a full rebuild once per week (Monday) to pick up ADBC
+            # driver updates. The base-digest short-circuit below only detects
+            # Ubuntu base changes, not driver version changes (drivers are
+            # downloaded fresh at build time via `dbt system install-drivers`).
+            # Weekly forced rebuilds ensure driver updates land within a week.
+            # Other days use the short-circuit to save CI minutes.
+            force_rebuild=false
+            if [ "$(date -u +%u)" = "1" ]; then # Monday (ISO day of week)
+              force_rebuild=true
+              echo "Monday: forcing full rebuild to pick up potential ADBC driver updates" >&2
+            fi
             # short-circuit: skip if a nightly image built with this exact base
             # digest already exists (bare-base rocks carry no base-digest OCI
-            # annotation, so the digest is embedded in the tag itself)
-            if skopeo list-tags "docker://${IMAGE}" | jq -e --arg s "-$short-" \
+            # annotation, so the digest is embedded in the tag itself).
+            # Skipped on force-rebuild days.
+            if [ "$force_rebuild" = "false" ] && skopeo list-tags "docker://${IMAGE}" | jq -e --arg s "-$short-" \
                 '[.Tags[] | select(startswith("nightly-")) | select(contains($s))] | length > 0' >/dev/null; then
               echo "nightly image for base $base_digest already exists; nothing to do" >&2
               skip="true"
