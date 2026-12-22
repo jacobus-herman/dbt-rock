@@ -31,6 +31,10 @@ When changing code, update the affected documentation in the same commit:
 - Runner labels are `ubuntu-26.04` (amd64) and `ubuntu-26.04-arm` (arm64),
   not `ubuntu-latest`. Custom labels are allowlisted in
   `.github/actionlint.yaml`.
+- **Matrix pitfall:** `arch` must be a proper matrix dimension
+  (`arch: [amd64, arm64]`), not just an `include` key. Putting `arch` only in
+  `include` causes GitHub Actions to merge conflicting values and build only
+  one arch per variant. The `include` block maps arch → runner label.
 - The nightly build has a base-digest short-circuit **and** a forced full
   rebuild every Monday (to pick up ADBC driver updates within a week).
   Document both when describing nightly behavior.
